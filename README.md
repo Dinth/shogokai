@@ -1,11 +1,31 @@
 # ShogoKai
 
-An unofficial, clean-room engine for Shogo: Mobile Armor Division. **The original
-game is required**: ShogoKai reads the files of a copy you own and never changes them.
-None of those files are included here. See CLEANROOM.md.
+An unofficial engine for Shogo: Mobile Armor Division. **The original game is
+required**: ShogoKai reads the files of a copy you own and never changes them. None of
+those files are included here.
 
-ShogoKai is a free fan project. It is not made, endorsed or supported by Interplay,
-Warner Bros. or Monolith Productions. All names belong to their owners.
+## Clean room
+
+The code was recreated from scratch under clean-room rules. The original source code
+was never read, and the original programs were never disassembled or decompiled. File
+formats were worked out from the data files, public documentation and experiments, and
+behaviour from the manual and from watching the game run. The full rules, and their one
+narrow exception (the on-screen texts stored in `CRES.DLL`), are in
+[CLEANROOM.md](CLEANROOM.md).
+
+## Not affiliated
+
+ShogoKai is a free fan project. It is not affiliated with, endorsed by or supported by
+Warner Bros., Interplay, Monolith Productions, GOG or any other holder of rights or
+trademarks in the game. All names and trademarks belong to their owners and are used
+only to say which game this engine works with.
+
+## Tested with
+
+The GOG version of the game (its readme says version 2.2, English). Other versions,
+such as the original CD, have not been tested.
+
+## Running it
 
     godot --path shogokai -- --game=<game folder>
 
