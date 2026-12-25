@@ -8,6 +8,10 @@
    opened read-only.
 5. Bundled assets must be original work.
 
-One exception to rule 1: the text table in the resource section of `CRES.DLL` is
-read, with the published layout of Windows files. It holds only the words shown
-on screen. No program code in that or any other file is read.
+`CRES.DLL` is treated as a data file: the words shown on screen are kept in its text
+table, which is found with the published layout of Windows files. Only that table is
+read. No program code in that or any other file is read.
+
+The code was generated with an AI (Claude), which both studied the data files and wrote
+the engine. These rules describe how that was done. They are not a guarantee about what
+the AI was trained on, and not legal advice.

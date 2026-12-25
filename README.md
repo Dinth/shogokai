@@ -6,12 +6,12 @@ those files are included here.
 
 ## Clean room
 
-The code was recreated from scratch under clean-room rules. The original source code
-was never read, and the original programs were never disassembled or decompiled. File
-formats were worked out from the data files, public documentation and experiments, and
-behaviour from the manual and from watching the game run. The full rules, and their one
-narrow exception (the on-screen texts stored in `CRES.DLL`), are in
-[CLEANROOM.md](CLEANROOM.md).
+The code was generated with an AI (Claude) in a clean-room environment: from scratch,
+without opening the original source code and without disassembling or decompiling the
+original programs. File formats were worked out from the data files, public
+documentation and experiments, and behaviour from the manual and from watching the game
+run. This describes how the work was done; it is not a legal guarantee. The rules are
+in [CLEANROOM.md](CLEANROOM.md).
 
 ## Not affiliated
 
