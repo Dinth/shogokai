@@ -1,0 +1,247 @@
+extends Node3D
+## Options after "--": --game=<folder> --level=<name> [--mod=<folder>] [--sky=generated] [--fog=level] [--body=foot|foot7|mech|mech1|mech4] [--shots=<folder>] [--empty] [--arms=all] [--start=<start point>] [--music=0..100]
+## Without --level the main menu opens.
+
+## Where the player goes next and with what, kept while levels change.
+static var journey := {}
+## Set when the player goes back to the main menu.
+static var home := false
+
+const BACKDROP := ["05_LZ_MINOTAUR", "camera3"] ## level and scene camera behind the main menu
+
+## A built program lies in the game's folder; the project's folder lies inside it.
+static func _game_folder() -> String:
+	if OS.has_feature("template"):
+		return OS.get_executable_path().get_base_dir()
+	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+
+func _ready() -> void:
+	Player.register_actions()
+	Settings.open()
+	var options := {}
+	for arg in OS.get_cmdline_user_args():
+		var pair := arg.trim_prefix("--").split("=", true, 1)
+		options[pair[0]] = pair[1] if pair.size() > 1 else ""
+	var folder: String = options.get("game", _game_folder())
+	var level: String = journey.get("level", options.get("level", "06_ENTRANCE"))
+	var files := GameFiles.new()
+	if files.mount_archive(folder.path_join("SHOGO.REZ")) != OK:
+		return _stop("No game data found in: " + folder)
+	if options.has("mod") and files.mount_folder(options["mod"]) != OK:
+		return _stop("Could not open mod folder: " + options["mod"])
+	if home or not (journey.has("level") or options.has("level") or options.has("shots")):
+		await _open_menu(files)
+		return
+	if options.has("music"):
+		Settings.put("music", clampf(options.music.to_float(), 0.0, 100.0))
+	var began := Time.get_ticks_msec()
+	var world := WorldFile.new()
+	if world.parse(files.read("WORLDS/%s.DAT" % level)) != OK:
+		return _stop("Could not load %s: %s" % [level, world.error])
+	var title := _title_of(world, level)
+	if journey.has("story"): # as it was on arrival, also when the level starts again
+		Events.story = journey.story.duplicate()
+	if journey.get("kept", false):
+		Progress.keep(journey, title)
+	var curtain := await _curtain(title)
+	var builder := LevelBuilder.new()
+	builder.use_original_sky = options.get("sky", "") != "generated"
+	builder.level_fog = options.get("fog", "") == "level"
+	builder.start_name = journey.get("start", options.get("start", ""))
+	add_child(builder)
+	builder.build(world, files, level)
+	Settings.show_picture(builder.air)
+	print("%s \"%s\" ready in %d ms %s, unreadable textures: %s" % [level, title,
+		Time.get_ticks_msec() - began, builder.stats, builder.materials.missing])
+	var player := Player.new()
+	var kind: String = builder.spawn_body if journey.has("level") else options.get("body", builder.spawn_body)
+	player.setup(builder.spawn, kind if Player.BODIES.has(kind) else builder.spawn_body)
+	add_child(player)
+	if builder.sky_view:
+		builder.sky_view.follow = player.camera
+	if not options.has("empty"):
+		var sound_files := GameFiles.new()
+		if sound_files.mount_archive(folder.path_join("SOUND.REZ")) != OK:
+			push_warning("No sounds found in: " + folder)
+		if options.has("mod"):
+			sound_files.mount_folder(options["mod"])
+		var stage := Stage.new()
+		add_child(stage)
+		stage.setup(files, builder, world, sound_files)
+		var score := MusicPlayer.folder_of(folder, world.objects)
+		if score != "" and options.get("music", "") != "0":
+			stage.music = MusicPlayer.new()
+			stage.music.bus = "Music"
+			add_child(stage.music)
+			stage.music.setup(score)
+		await get_tree().physics_frame # walls answer rays from the first step on
+		stage.populate(world)
+		player.arm(stage, kind.begins_with("mech"))
+		player.unpack(journey.get("bag", {}))
+		stage.leaving.connect(_travel.bind(player, files))
+		stage.events.send(builder.start.get("TriggerTarget", ""), builder.start.get("TriggerMessage", ""), player)
+		if journey.get("briefing", "") != "":
+			stage.story.transmit("", journey.briefing)
+			journey.briefing = ""
+		if options.get("arms", "") == "all":
+			player.arsenal.give_all()
+		print("filled: ", stage.counts)
+	print("spawn ", builder.spawn.origin, " body ", kind)
+	if not options.has("shots"):
+		_allow_pause(title)
+	if curtain:
+		curtain.queue_free()
+	if journey.get("kept", false):
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if options.has("shots"):
+		await _take_shots(options["shots"], world, player, builder)
+
+func _title_of(world: WorldFile, level: String) -> String:
+	var title := world.setting("WorldName").trim_prefix("\"").trim_suffix("\"")
+	return title if title != "" else level
+
+# Menus
+
+func _open_menu(files: GameFiles) -> void:
+	home = false
+	journey = {}
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Settings.show_window()
+	var menu := Menu.new()
+	add_child(menu)
+	menu.chosen.connect(func(to: Dictionary) -> void:
+		Settings.save()
+		journey = to.duplicate(true)
+		get_tree().reload_current_scene.call_deferred())
+	for i in 3: # the menu is on the screen before the view behind it is loaded
+		await get_tree().process_frame
+	var world := WorldFile.new()
+	if world.parse(files.read("WORLDS/%s.DAT" % BACKDROP[0])) != OK:
+		return
+	var builder := LevelBuilder.new()
+	add_child(builder)
+	builder.build(world, files, BACKDROP[0])
+	Settings.show_picture(builder.air)
+	var camera := Camera3D.new()
+	camera.fov = Player.VIEW
+	camera.far = 1000.0
+	add_child(camera)
+	for o in world.objects:
+		if o.get("Name", "").to_lower() == BACKDROP[1]:
+			camera.transform = Transform3D(LevelBuilder.to_basis(o["Rotation"]), LevelBuilder.to_godot(o["Pos"]))
+	camera.make_current()
+	if builder.sky_view:
+		builder.sky_view.follow = camera
+
+func _allow_pause(title: String) -> void:
+	Settings.show_window()
+	var menu := Menu.new(true)
+	menu.where = title
+	add_child(menu)
+	menu.left.connect(func() -> void:
+		home = true
+		get_tree().reload_current_scene.call_deferred())
+
+## Shows the level's name while it loads.
+func _curtain(title: String) -> CanvasLayer:
+	if DisplayServer.get_name() == "headless" or not journey.has("level"):
+		return null
+	var layer := CanvasLayer.new()
+	layer.layer = 9
+	var dark := ColorRect.new()
+	dark.color = Color(0.01, 0.02, 0.05)
+	dark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(dark)
+	var words := Label.new()
+	words.text = title + "\n"
+	words.set_anchors_preset(Control.PRESET_FULL_RECT)
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	words.add_theme_font_size_override("font_size", 40)
+	words.add_theme_color_override("font_color", Hud.INK)
+	dark.add_child(words)
+	add_child(layer)
+	for i in 2:
+		await get_tree().process_frame
+	return layer
+
+func _travel(level: String, start: String, briefing: String, player: Player, files: GameFiles) -> void:
+	if level == "" or not files.has("WORLDS/%s.DAT" % level):
+		player.stage.story.note("To be continued")
+		return
+	journey = {"level": level, "start": start, "briefing": briefing, "bag": player.pack(),
+		"story": Events.story.duplicate(), "kept": journey.get("kept", false)}
+	get_tree().reload_current_scene.call_deferred()
+
+func _take_shots(folder: String, world: WorldFile, player: Player, builder: LevelBuilder) -> void:
+	# Godot skips drawing while its window is hidden, so capture off-screen and
+	# draw explicitly instead of waiting for the window.
+	var target := SubViewport.new()
+	target.size = Vector2i(1600, 900)
+	target.world_3d = get_world_3d()
+	target.use_debanding = true
+	target.use_taa = true
+	target.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(target)
+	get_tree().create_timer(40.0).timeout.connect(_stop.bind("Capture took too long"))
+	for i in 60:
+		await get_tree().physics_frame
+	print("after 1 s: position ", player.global_position, " on floor ", player.is_on_floor())
+	var start := player.global_position
+	Input.action_press("move_forward")
+	for i in 90:
+		await get_tree().physics_frame
+	Input.action_release("move_forward")
+	print("walked ", start.distance_to(player.global_position), " m, on floor ", player.is_on_floor())
+	var views: Array[Transform3D] = [player.camera.global_transform]
+	var stops := world.objects.filter(func(o: Dictionary) -> bool: return o["class"] == "AIKey")
+	for i in range(0, stops.size(), maxi(1, stops.size() / 3 + 1)):
+		var o: Dictionary = stops[i]
+		views.append(Transform3D(LevelBuilder.to_basis(o["Rotation"]), LevelBuilder.to_godot(o["Pos"]) + Vector3.UP * player.half_height * 0.5))
+	# One view tilted up at the sky, then the largest animated surfaces.
+	views.append(player.camera.global_transform.rotated_local(Vector3.RIGHT, 0.45))
+	var first_moving := views.size()
+	builder.moving_spots.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	for spot: Array in builder.moving_spots:
+		if views.size() - first_moving >= 4:
+			break
+		var away: Vector3 = spot[2]
+		var from: Vector3 = spot[1] + away * clampf(spot[0] * 0.8, 0.8, 8.0)
+		if views.slice(first_moving).any(func(v: Transform3D) -> bool: return v.origin.distance_to(from) < 6.0):
+			continue
+		views.append(Transform3D(Basis.looking_at(-away, Vector3.FORWARD if absf(away.y) > 0.9 else Vector3.UP), from))
+	var camera := Camera3D.new()
+	camera.fov = 75.0
+	camera.far = 1000.0
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	target.add_child(camera)
+	camera.make_current()
+	if builder.sky_view:
+		builder.sky_view.follow = camera
+	# Draw each frame once: without this the hidden main window is drawn as well.
+	RenderingServer.render_loop_enabled = false
+	get_viewport().disable_3d = true
+	for i in views.size():
+		camera.global_transform = views[i]
+		var began := Time.get_ticks_usec()
+		var frames := 0
+		while frames < 60 or (frames < 240 and Time.get_ticks_usec() - began < 1500000):
+			await get_tree().process_frame
+			RenderingServer.force_draw(false, 1.0 / 60.0)
+			frames += 1
+		var ms := (Time.get_ticks_usec() - began) / 1000.0 / frames
+		print("view ", i, ": ", frames, " frames")
+		var path := folder.path_join("view_%d.png" % i)
+		var image := target.get_texture().get_image()
+		print(path, " ", error_string(image.save_png(path)), " %.1f ms/frame" % ms)
+		if i >= first_moving - 1: # the camera is still, so any change is animation
+			for f in 25:
+				await get_tree().create_timer(0.02).timeout
+				RenderingServer.force_draw(false, 1.0 / 60.0)
+			var later := target.get_texture().get_image()
+			print("  half a second later: ", image.compute_image_metrics(later, true))
+	get_tree().quit()
+
+func _stop(message: String) -> void:
+	push_error(message)
+	get_tree().quit(1)

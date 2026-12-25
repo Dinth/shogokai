@@ -1,0 +1,321 @@
+class_name Menu
+extends CanvasLayer
+## The main menu, the pause menu and their pages. Drawn here, no pictures.
+
+signal chosen(journey: Dictionary)
+signal left ## back to the main menu
+
+const FIRST_LEVEL := "01_AMBUSH"
+const INK := Hud.INK
+const EDGE := Hud.EDGE
+
+var paused := false ## a pause menu over a running level, not the main menu
+var where := "" ## name of the level being played
+var page := ""
+var _shade := ColorRect.new()
+var _column := VBoxContainer.new()
+var _scroll: ScrollContainer
+var _asked := "" ## the action waiting for a new key
+var _mouse := Input.MOUSE_MODE_VISIBLE
+
+func _init(over_level := false) -> void:
+	paused = over_level
+	layer = 10
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+func _ready() -> void:
+	_shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_shade.color = Color(0.0, 0.015, 0.05, 0.62 if paused else 0.0)
+	_shade.theme = _look()
+	add_child(_shade)
+	var side := ColorRect.new()
+	side.color = Color(0.02, 0.05, 0.12, 0.8)
+	side.anchor_bottom = 1.0
+	side.offset_right = 620.0
+	_shade.add_child(side)
+	var line := ColorRect.new()
+	line.color = EDGE
+	line.anchor_left = 1.0
+	line.anchor_right = 1.0
+	line.anchor_bottom = 1.0
+	line.offset_left = -3.0
+	side.add_child(line)
+	_column.anchor_bottom = 1.0
+	_column.offset_left = 64.0
+	_column.offset_right = 572.0
+	_column.offset_top = 56.0
+	_column.offset_bottom = -40.0
+	_column.add_theme_constant_override("separation", 8)
+	side.add_child(_column)
+	if paused:
+		visible = false
+	else:
+		go("main")
+
+func _look() -> Theme:
+	var theme := Theme.new()
+	theme.default_font_size = 24
+	for kind: String in ["normal", "hover", "focus", "pressed", "disabled"]:
+		var box := StyleBoxFlat.new()
+		var lit := kind in ["hover", "focus", "pressed"]
+		box.bg_color = Color(EDGE, 0.22 if lit else 0.0)
+		box.border_color = EDGE
+		box.border_width_left = 3 if lit else 0
+		box.content_margin_left = 14.0
+		box.content_margin_right = 14.0
+		box.content_margin_top = 5.0
+		box.content_margin_bottom = 5.0
+		theme.set_stylebox(kind, "Button", box)
+	for tint: String in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+		theme.set_color(tint, "Button", INK if tint == "font_color" else Color.WHITE)
+	theme.set_color("font_disabled_color", "Button", Color(INK, 0.35))
+	theme.set_color("font_color", "Label", INK)
+	return theme
+
+# Opening and closing
+
+func open_pause() -> void:
+	if not paused or visible:
+		return
+	_mouse = Input.mouse_mode
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+	visible = true
+	go("main")
+
+func close_pause() -> void:
+	if not paused or not visible:
+		return
+	Settings.save()
+	visible = false
+	get_tree().paused = false
+	Input.mouse_mode = _mouse
+
+func _leave() -> void:
+	Settings.save()
+	get_tree().paused = false
+
+func _notification(what: int) -> void:
+	# Another window came to the front in the middle of a fight.
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and paused and is_inside_tree() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		open_pause()
+
+func _input(event: InputEvent) -> void:
+	if _asked != "":
+		if event is InputEventKey and event.pressed and not event.echo or event is InputEventMouseButton and event.pressed:
+			get_viewport().set_input_as_handled()
+			if event is InputEventKey and event.physical_keycode == KEY_ESCAPE or Settings.rebind(_asked, event):
+				_asked = ""
+				go("keys")
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
+		if not visible:
+			open_pause()
+		elif page != "main":
+			back()
+		elif paused:
+			close_pause()
+		else:
+			return
+		get_viewport().set_input_as_handled()
+
+func back() -> void:
+	Settings.save()
+	go({"keys": "settings"}.get(page, "main"))
+
+# Pages
+
+func go(name_of: String) -> void:
+	page = name_of
+	_asked = ""
+	_scroll = null
+	for old in _column.get_children():
+		_column.remove_child(old)
+		old.queue_free()
+	match page:
+		"main": _pause_page() if paused else _main_page()
+		"levels": _levels_page()
+		"settings": _settings_page()
+		"keys": _keys_page()
+		"leave": _leave_page()
+	_focus.call_deferred()
+
+## Puts the keyboard on the first thing that can be chosen.
+func _focus() -> void:
+	for one: Control in _column.find_children("*", "Control", true, false):
+		if one.focus_mode == Control.FOCUS_ALL and not (one is BaseButton and one.disabled):
+			one.grab_focus()
+			return
+
+func _title(text: String, below := "") -> void:
+	_words(text, 46, Color.WHITE)
+	if below != "":
+		_words(below, 18, EDGE)
+	_gap(26.0)
+
+func _words(text: String, size: int, color := INK) -> void:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	_home().add_child(label)
+
+func _gap(tall: float) -> void:
+	var empty := Control.new()
+	empty.custom_minimum_size.y = tall
+	_home().add_child(empty)
+
+## Where new things go: the list when there is one, else the column.
+func _home() -> Container:
+	return _scroll.get_child(0) if _scroll else _column
+
+func _button(text: String, does: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.pressed.connect(does)
+	_home().add_child(button)
+	return button
+
+func _begin_list() -> void:
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 6)
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	_scroll.add_child(rows)
+	_column.add_child(_scroll)
+
+func _main_page() -> void:
+	_title(ProjectSettings.get_setting("application/config/name"), "Unofficial. Plays the game files you own")
+	var reached := Progress.reached()
+	if not reached.is_empty():
+		_button("Continue", _start.bind(reached[0][0]))
+		_words("     " + reached[0][1], 16, EDGE)
+	_button("New game", func() -> void: chosen.emit({"level": FIRST_LEVEL, "start": "", "briefing": "", "story": {}, "kept": true}))
+	if not reached.is_empty():
+		_button("Levels reached", go.bind("levels"))
+	_button("Settings", go.bind("settings"))
+	_button("Quit", func() -> void: get_tree().quit())
+
+func _pause_page() -> void:
+	_title("PAUSED", where)
+	_button("Resume", close_pause)
+	_button("Start the level again", func() -> void:
+		_leave()
+		get_tree().reload_current_scene.call_deferred())
+	_button("Settings", go.bind("settings"))
+	_button("Main menu", go.bind("leave"))
+
+func _leave_page() -> void:
+	_title("LEAVE?", "The game is saved at the start of each level. What you did since then in this one is lost.")
+	_button("Stay", go.bind("main"))
+	_button("Leave for the main menu", func() -> void:
+		_leave()
+		left.emit())
+	_button("Quit the game", func() -> void:
+		_leave()
+		get_tree().quit())
+
+func _levels_page() -> void:
+	_title("LEVELS REACHED", "Each starts with the weapons and health you came with.")
+	_button("Back", back)
+	_begin_list()
+	for one in Progress.reached():
+		_button(one[1], _start.bind(one[0]))
+
+func _start(level: String) -> void:
+	var journey := Progress.journey(level)
+	if not journey.is_empty():
+		chosen.emit(journey)
+
+func _settings_page() -> void:
+	_title("SETTINGS")
+	_button("Back", back)
+	_button("Keys and buttons", go.bind("keys"))
+	_begin_list()
+	_slider("All sound", "sound", 0, 100, 5, "%d %%")
+	_slider("Effects and voices", "effects", 0, 100, 5, "%d %%")
+	_slider("Music", "music", 0, 100, 5, "%d %%")
+	_slider("Mouse speed", "mouse", 20, 300, 5, "%d %%")
+	_switch("Mouse up looks down", "invert")
+	_slider("Width of view", "view", 70, 110, 1, "%d°")
+	_slider("Brightness", "bright", 70, 150, 5, "%d %%")
+	_pick("Picture quality", "quality", Settings.QUALITY)
+	_switch("Full screen", "fullscreen")
+	_switch("Wait for the screen (no tearing)", "vsync")
+
+func _row(text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", 19)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	_home().add_child(row)
+	return row
+
+func _slider(text: String, id: String, low: float, high: float, step: float, shown: String) -> void:
+	var row := _row(text)
+	var slider := HSlider.new()
+	slider.name = id
+	slider.custom_minimum_size = Vector2(170, 30)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.min_value = low
+	slider.max_value = high
+	slider.step = step
+	slider.value = Settings.values[id]
+	var number := Label.new()
+	number.custom_minimum_size.x = 74.0
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	number.add_theme_font_size_override("font_size", 19)
+	number.text = shown % slider.value
+	slider.value_changed.connect(func(value: float) -> void:
+		number.text = shown % value
+		Settings.put(id, value))
+	slider.focus_entered.connect(func() -> void: number.add_theme_color_override("font_color", Color.WHITE))
+	slider.focus_exited.connect(func() -> void: number.remove_theme_color_override("font_color"))
+	row.add_child(slider)
+	row.add_child(number)
+
+func _switch(text: String, id: String) -> void:
+	_pick(text, id, ["Off", "On"])
+
+## A button that steps through a few words.
+func _pick(text: String, id: String, words: PackedStringArray) -> void:
+	var button := Button.new()
+	button.name = id
+	button.custom_minimum_size.x = 130.0
+	button.add_theme_font_size_override("font_size", 19)
+	button.text = words[int(Settings.values[id])]
+	button.pressed.connect(func() -> void:
+		var next := posmod(int(Settings.values[id]) + 1, words.size())
+		if Settings.values[id] is bool:
+			Settings.put(id, next == 1)
+		else:
+			Settings.put(id, next)
+		button.text = words[next])
+	_row(text).add_child(button)
+
+func _keys_page() -> void:
+	_title("KEYS AND BUTTONS", "Choose one, then press the new key. Esc leaves it as it is.")
+	_button("Back", back)
+	_begin_list()
+	for action: String in Settings.ACTIONS:
+		var button := Button.new()
+		button.name = action
+		button.text = Settings.key_name(action)
+		button.custom_minimum_size.x = 220.0
+		button.add_theme_font_size_override("font_size", 19)
+		button.pressed.connect(func() -> void:
+			_asked = action
+			button.text = "Press a key")
+		_row(Settings.ACTIONS[action]).add_child(button)
+	_button("Put all back", func() -> void:
+		Settings.reset_keys()
+		go("keys"))
+	_gap(8.0)
+	_words("Weapons are on 1 to 0 and the mouse wheel.", 17, EDGE)

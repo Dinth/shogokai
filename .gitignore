@@ -1,0 +1,17 @@
+.godot/
+*.import
+# User-supplied game data must never be committed
+*.[rR][eE][zZ]
+*.[dD][tT][xX]
+*.[aA][bB][cC]
+*.[sS][mM][kK]
+__pycache__/
+*.[dD][aA][tT]
+*.[wW][aA][vV]
+*.[pP][cC][xX]
+*.[sS][tT][yY]
+*.[sS][gG][tT]
+*.[dD][lL][lL]
+*.[eE][xX][eE]
+build/
+.claude/

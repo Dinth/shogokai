@@ -1,0 +1,471 @@
+class_name Stage
+extends Node3D
+## Everything that moves in a level: fills it with props, pickups and people,
+## and settles who is hit by what.
+
+signal leaving(level: String, start: String, briefing: String)
+
+const IMPACTS := ["STONE", "METAL", "WOOD", "GLASS", "ENERGY", "STONE", "TERRAIN", "CLOTH", "PLASTIC"] ## sounds of bullets
+const WORLD := 1 ## collision layers
+const PEOPLE := 2
+const PLAYERS := 4
+const SMALL := 0.2 ## a person beside a mech; the original's own "_x5" models confirm it
+const CRUMBS := 80
+const SURFACES := ["STONE", "METAL", "WOOD", "GLASS", "ENERGY", "BUILDING", "TERRAIN", "CLOTH", "PLASTIC"]
+## Properties that messages may set, however they spell them.
+const PROPERTIES := {"name": "Name", "weaponid": "WeaponId", "state": "State", "filename": "Filename", "skin": "Skin", "hitpoints": "HitPoints",
+	"armorpoints": "ArmorPoints", "visiblerange": "VisibleRange", "marksmanship": "Marksmanship", "small": "Small", "large": "Large",
+	"deathtriggertarget": "DeathTriggerTarget", "deathtriggermessage": "DeathTriggerMessage", "scale": "Scale", "solid": "Solid",
+	"movetofloor": "MoveToFloor", "candamage": "CanDamage", "maxnumdebris": "MaxNumDebris"}
+const STEADY := 0.36 ## light that people and props get anywhere, measured on the hero's white belt
+const MODEL_LAMP := 0.5 ## strength of lamps for models only, measured on the docked airship
+const FROM_FLOOR := 0.25 ## and how much a bright floor adds
+
+var models: ModelLibrary
+var sounds: SoundBox
+var effects: Effects
+var light: FloorLight
+var _model_lamps: Array = [] ## lamps that light only people and props
+## True in levels played in a mech.
+var mechs := false
+var mech := "enforcer" ## which one
+var events := Events.new()
+var story := Teller.new()
+var texts := TextTable.new()
+var sky: SkyView
+var air: Environment
+var music: MusicPlayer
+var media: Array[Medium] = []
+var steps := {} ## steps heard on each kind of floor
+var counts := {"wired": 0, "people": 0, "props": 0, "charges": 0, "pickups": 0, "skipped": {}}
+## Where the player has been, newest last. Hunters follow it round corners.
+var trail: PackedVector3Array
+var _files: GameFiles
+var _materials: MaterialLibrary
+var _rhythms := {}
+var _parts: Array[Array] = []
+var _foot := false
+
+func setup(files: GameFiles, builder: LevelBuilder, world: WorldFile, sound_files: GameFiles) -> void:
+	_files = files
+	_materials = builder.materials
+	mechs = builder.spawn_body.begins_with("mech")
+	if mechs:
+		mech = Player.mech_for_mode(builder.start.get("PlayerMode", 2.0))
+	models = ModelLibrary.new(files, _materials)
+	light = FloorLight.new(world, {})
+	_model_lamps = world.objects.filter(func(o: Dictionary) -> bool: return o["class"] == "ObjectLight")
+	sounds = SoundBox.new(sound_files)
+	add_child(sounds)
+	effects = Effects.new(files, _materials)
+	add_child(effects)
+	texts.parse(files.read("CRES.DLL"))
+	_parts = builder.parts
+	for place: Array in builder.hazards:
+		var hazard := Hazard.new()
+		hazard.setup(place[0], place[1])
+		add_child(hazard)
+		events.add(place[0].get("Name", ""), hazard)
+	for place: Array in builder.media:
+		var medium := Medium.new()
+		medium.setup(place[0], place[1])
+		add_child(medium)
+		media.append(medium)
+		events.add(place[0].get("Name", ""), medium)
+	air = builder.air
+	sky = builder.sky_view
+	add_child(events)
+	add_child(story)
+	story.setup(self)
+
+## A model with the first skin that exists.
+func make(path: String, skins: PackedStringArray, scale_by := 1.0) -> ModelView:
+	if path == "":
+		return null
+	for skin in skins:
+		if _files.has(skin):
+			return models.make(path, skin, scale_by)
+	return models.make(path, "", scale_by)
+
+func has_file(path: String) -> bool:
+	return _files.has(path)
+
+func strip(path: String) -> Dictionary:
+	return _materials.strip(path)
+
+func picture(path: String) -> Texture2D:
+	return _materials.picture(path)
+
+func read(path: String) -> PackedByteArray:
+	return _files.read(path)
+
+func player() -> Player:
+	for one: Node in get_tree().get_nodes_in_group("player"):
+		if one is Player:
+			return one
+	return null
+
+## Fills the level with everything its file lists, then starts what is running
+## from the beginning.
+func populate(world: WorldFile) -> void:
+	for part: Array in _parts:
+		var body: Node3D = part[0]
+		var o: Dictionary = part[1]
+		if body is SlidingDoor or o["class"] in ["DestructableDoor", "DestructableRotatingDoor"] or body is Spinner and o.has("HitPoints"):
+			body.bind(o, self, part[2])
+		events.add(o.get("Name", ""), body)
+	events.add_paths(world.objects)
+	var keys := {}
+	for o in world.objects:
+		if o["class"] == "Key":
+			keys.get_or_add(String(o["Name"]).to_lower(), o) # the first of two with one name counts
+	var starting := []
+	for o in world.objects:
+		var thing: Node
+		match o["class"]:
+			"Trigger", "TransmissionTrigger", "ObjectiveTrigger", "ExitTrigger", "DialogTrigger": thing = TriggerBox.new()
+			"Camera": thing = CutCamera.new()
+			"Sound", "TriggerSound": thing = SoundSpot.new()
+			"Spawner": thing = Spawner.new()
+			"ParticleSystem": thing = ParticleSpot.new()
+			"ScaleSprite", "Sprite": thing = Flare.new()
+			"PolyGrid": thing = Banner.new()
+			"ClientLightFX", "SineWaveLightFX", "Flicker1WaveLightFX", "GlowingLight": thing = PulsingLamp.new()
+			"KeyFramer":
+				var mover := KeyMover.new()
+				if mover.setup(o, self, keys):
+					add_child(mover)
+					events.add(o["Name"], mover)
+					starting.append(mover)
+					counts.wired += 1
+				else:
+					mover.free()
+				continue
+			_:
+				if Events.holds(o.get("ActivateCondition", "")):
+					put(o, LevelBuilder.to_godot(o["Pos"]), LevelBuilder.to_basis(o["Rotation"]))
+				continue
+		if not thing.setup(o, self):
+			thing.free()
+			continue
+		add_child(thing)
+		thing.global_transform = Transform3D(LevelBuilder.to_basis(o["Rotation"]), LevelBuilder.to_godot(o["Pos"]))
+		events.add(o.get("Name", ""), thing)
+		counts.wired += 1
+		if thing.has_method("begin_if_active"):
+			starting.append(thing)
+	for thing: Node in starting:
+		thing.begin_if_active()
+
+## Places a person, prop or pickup. Null when its files are missing.
+func put(o: Dictionary, at: Vector3, turned := Basis.IDENTITY) -> Node3D:
+	var kind: String = o["class"]
+	var thing: Node3D
+	var group := ""
+	if o.has("VisibleRange") and kind != "Prop":
+		thing = Fighter.new()
+		group = "people"
+	elif kind in ["Prop", "DropShip", "GlassProp"] and o.get("Filename", "") != "" and o.get("Visible", true):
+		thing = Prop.new()
+		group = "props"
+	elif kind == "Prop" and o.get("Filename", "") == "" and o.get("Name", "") != "" and Arms.has(Charge.weapon(o)):
+		thing = Charge.new()
+		group = "charges"
+	elif kind != "Prop" and (o.has("RespawnTime") or kind == "InventoryItem"):
+		thing = Pickup.new()
+		group = "pickups"
+	else:
+		return null
+	if not thing.setup(o, self):
+		thing.free()
+		var name_of: String = kind + " " + o.get("Filename", "")
+		counts.skipped[name_of] = counts.skipped.get(name_of, 0) + 1
+		return null
+	add_child(thing)
+	thing.global_transform = Transform3D(turned, at)
+	events.add(o.get("Name", ""), thing)
+	counts[group] += 1
+	if o.get("MoveToFloor", false) and thing.has_method("half_height"):
+		thing.global_position = floor_below(at, thing) + Vector3.UP * thing.half_height()
+	if thing.has_method("settle"):
+		thing.settle(self)
+	else:
+		thing.view.set_light(light_at(thing.global_position))
+	return thing
+
+## Makes what a message asks for, such as "CMC_Trooper Name joe;WeaponId 14".
+func make_thing(message: String, at: Vector3, turned := Basis.IDENTITY) -> Node3D:
+	var words := message.strip_edges().split(" ", false, 1)
+	if words.is_empty():
+		return null
+	var kind := words[0].trim_suffix(";")
+	if kind == "UCA_BAD_ShockTroope": # one level cuts the name short
+		kind += "r"
+	var o := {"class": kind, "MoveToFloor": true}
+	if kind == "Prop":
+		o["MoveToFloor"] = false
+	elif kind.begins_with("Ultra") or kind.ends_with("Powerup") or kind.get_slice("_", 1).is_valid_int():
+		o["RespawnTime"] = 0.0
+		if kind.ends_with("Powerup"):
+			o["WeaponType"] = float(Arms.named(kind))
+			o["Ammo"] = maxf(Arms.of(int(o["WeaponType"])).get("most", 40) * 0.2, 1.0)
+	else:
+		o.merge({"VisibleRange": 2000.0, "HearingRange": 1000.0, "HitPoints": -1.0, "ArmorPoints": -1.0, "Marksmanship": 3.0})
+	for order in Events.orders(words[1] if words.size() > 1 else ""):
+		var value := order[1].replace("\"", "").strip_edges()
+		var name_of: String = PROPERTIES.get(order[0], order[0])
+		if value.to_upper() in ["TRUE", "FALSE"]:
+			o[name_of] = value.to_upper() == "TRUE"
+		elif name_of in ["Scale", "TintColor"]:
+			var parts := value.split_floats(" ", false)
+			if parts.size() >= 3:
+				o[name_of] = Vector3(parts[0], parts[1], parts[2])
+		elif value.is_valid_float() and name_of != "Name":
+			o[name_of] = value.to_float()
+		else:
+			o[name_of] = value
+	return put(o, at, turned)
+
+## Puts a weapon in somebody's hand.
+func give_gun(view: ModelView, arm: int) -> ModelView:
+	if not Arms.has(arm) or view.bone("GUN_HAND") < 0:
+		return null
+	var gun := make(Arms.hand_model(arm), Arms.hand_skins(arm))
+	if gun:
+		var box := gun.kit.file.high - gun.kit.file.low
+		gun.scale = Vector3.ONE * (Arms.of(arm).get("hand", 42.0) / box[box.max_axis_index()])
+		view.attach("GUN_HAND", gun)
+	return gun
+
+## The player's own body, seen only in scenes of the story.
+func player_figure(whose: Player) -> ModelView:
+	var name_of := "SANJURO"
+	if mechs:
+		name_of = mech.to_upper()
+	elif whose.body == Player.BODIES.foot7:
+		name_of = "KID"
+	var figure := make("MODELS/PLAYER/%s.ABC" % name_of, PackedStringArray(["SKINS/PLAYER/%s_A.DTX" % name_of, "SKINS/PLAYER/%s.DTX" % name_of]))
+	if figure:
+		add_child(figure)
+		give_gun(figure, whose.arsenal.held if whose.arsenal.held >= 0 else 13)
+	return figure
+
+## One step, sounding like what it lands on.
+func footstep(at: Vector3, half: float, who: String, ignore: Node3D, volume: float, wet := false) -> void:
+	if wet:
+		_foot = not _foot
+		sounds.play("SOUNDS/PLAYER/FOOTSTEPS/%sWATER1%s.WAV" % [who, "A" if _foot else "B"], at + Vector3.DOWN * half, volume, 25.0)
+		return
+	var hit := ray(at, at + Vector3.DOWN * (half + 0.6), ignore, WORLD)
+	if hit.is_empty():
+		return
+	var kind := surface(hit)
+	_foot = not _foot
+	steps[kind] = steps.get(kind, 0) + 1
+	var name_of: String = SURFACES[clampi(kind / 10 - 1, 0, SURFACES.size() - 1)]
+	for number: int in [2 if kind % 10 > 0 else 1, 1]:
+		var path := "SOUNDS/PLAYER/FOOTSTEPS/%s%s%d%s.WAV" % [who, name_of, number, "A" if _foot else "B"]
+		if sounds.has(path):
+			sounds.play(path, at + Vector3.DOWN * half, volume, 25.0)
+			return
+
+## What was hit: 10 stone, 20 metal and so on, see material_library.gd.
+func surface(hit: Dictionary) -> int:
+	if hit.collider.has_meta(&"floors"):
+		var floors: PackedByteArray = hit.collider.get_meta(&"floors")
+		if hit.face_index >= 0 and hit.face_index < floors.size():
+			return floors[hit.face_index]
+	return 10
+
+## The light on a thing standing somewhere. The original lights people and props
+## white, whatever the colour of the room, and only a little brighter on a bright
+## floor. A touch of the floor's colour is ours, so that they sit in the room.
+func light_at(place: Vector3) -> Color:
+	var floor_light := light.at(place)
+	var level := STEADY + FROM_FLOOR * (floor_light.r + floor_light.g + floor_light.b) / 3.0
+	var sum := Color(level, level, level * 1.03).lerp(floor_light, 0.1)
+	for lamp: Dictionary in _model_lamps:
+		var near := 1.0 - LevelBuilder.to_godot(lamp["Pos"]).distance_to(place) / maxf(lamp["LightRadius"] * LevelBuilder.UNIT, 0.01)
+		if near > 0.0:
+			sum += LevelBuilder._color(lamp["LightColor"]) * near * MODEL_LAMP
+	return Color(minf(sum.r, 1.0), minf(sum.g, 1.0), minf(sum.b, 1.0))
+
+## Prepares sounds and pictures of a fight before it starts.
+func ready_effects(at: Vector3) -> void:
+	effects.warm_up(at)
+	for surface in ["STONE", "FLESH"]:
+		for i in range(1, 6):
+			var path := "SOUNDS/WEAPONS/IMPACTS/%s/IMPACT%d.WAV" % [surface, i]
+			if sounds.has(path):
+				sounds.stream(path)
+
+func floor_below(at: Vector3, ignore: Node3D = null) -> Vector3:
+	var hit := ray(at + Vector3.UP * 0.05, at + Vector3.DOWN * 40.0, ignore, WORLD)
+	return hit.position if hit else at
+
+func ray(from: Vector3, to: Vector3, ignore: Node3D = null, mask := WORLD | PEOPLE | PLAYERS) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(from, to, mask)
+	if ignore is CollisionObject3D:
+		q.exclude = [ignore.get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+func can_see(from: Vector3, to: Vector3) -> bool:
+	return ray(from, to, null, WORLD).is_empty()
+
+## Loads what a weapon needs, so the first shot does not make the game stutter.
+func ready_arm(id: int) -> void:
+	if not Arms.has(id) or _rhythms.has(id):
+		return
+	rhythm(id)
+	for name in ["FIRE", "IMPACT"]:
+		if sounds.has(Arms.sound(id, name)):
+			sounds.stream(Arms.sound(id, name))
+	if Arms.of(id).has("shell"):
+		models.kit("MODELS/PV_WEAPONS/%s.ABC" % Arms.of(id).shell)
+
+## When a weapon's rounds leave during one firing animation.
+func rhythm(id: int) -> Dictionary:
+	if not _rhythms.has(id):
+		var beat := {"length": 0.5, "times": PackedFloat32Array([0.0])}
+		var kit := models.kit(Arms.view_model(id))
+		var motion := kit.file.find("Fire") if kit else null
+		if motion:
+			beat.length = maxf(motion.seconds, 0.07)
+			var times := PackedFloat32Array()
+			for i in motion.times.size():
+				if motion.cues[i].to_upper().begins_with("FIRE_KEY"):
+					times.append(minf(motion.times[i], beat.length))
+			if not times.is_empty():
+				beat.times = times
+		_rhythms[id] = beat
+	return _rhythms[id]
+
+## One pull of the trigger. Returns the bodies that were hit at once.
+func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm := 1.0, loose := 0.0) -> Array[Node3D]:
+	var arm := Arms.of(id)
+	var struck: Array[Node3D] = []
+	if arm.is_empty():
+		return struck
+	sounds.play(Arms.sound(id, "FIRE"), muzzle)
+	if arm.kind == "shot":
+		var shot := Shot.new()
+		shot.launch(self, id, eye, scatter(way, loose), by, harm)
+		_flash(id, muzzle, by)
+		return struck
+	var reach: float = arm.get("reach", 20000.0) * LevelBuilder.UNIT
+	if arm.kind == "ray" and not arm.get("quiet", false) and not arm.has("beam"):
+		_flash(id, muzzle, by)
+	for i in arm.get("pellets", 1):
+		var to := eye + scatter(way, arm.get("spread", 0.0) + loose) * reach
+		var hit := ray(eye, to, by)
+		var end: Vector3 = hit.position if hit else to
+		if arm.has("beam"):
+			var start := muzzle
+			if by is Player: # it leaves below the eye, so it does not fill the view
+				var down: Vector3 = -by.camera.global_basis.y
+				start = eye + way * minf(2.0, eye.distance_to(end) * 0.5) + down * 0.36 + by.camera.global_basis.x * 0.1
+			effects.beam(start, end, arm.beam, arm.color)
+			if by is Player:
+				by.arsenal.light_up(arm.color, 2.0, 0.13)
+			if hit:
+				effects.beam_hit(hit.position, hit.normal, hit.collider is StaticBody3D and not hit.collider is Prop)
+				sounds.play(Arms.sound(id, "IMPACT"), hit.position)
+		elif arm.kind == "ray" and not arm.get("quiet", false) and not by is Player: # only shots of others show their path
+			effects.tracer(muzzle, end, arm.color, 0.005)
+		if hit.is_empty():
+			continue
+		var body: Node3D = hit.collider
+		if body.has_method("hurt"):
+			struck.append(body)
+			body.hurt(arm.damage * harm, hit.position, by)
+		if body is Fighter and not body.machine:
+			effects.blood(hit.position, hit.normal)
+			if i == 0:
+				sounds.play_any("SOUNDS/WEAPONS/IMPACTS/FLESH/IMPACT", 5, hit.position, -4.0)
+		elif not body is Player and not arm.has("beam"):
+			var kind := surface(hit)
+			var look := Looks.of(id)
+			effects.bullet_hit(hit.position, hit.normal, kind, 0.35 if arm.mech else 0.16, body is StaticBody3D and not body is Prop and not arm.get("quiet", false))
+			if look.has("burst") and i % 2 == 0:
+				effects.show_picture(look.burst[0], effects._before(hit.position, look.burst[1]), look.burst[1], 0.8, 0.5)
+			if i == 0:
+				sounds.play_any("SOUNDS/WEAPONS/IMPACTS/%s/IMPACT" % IMPACTS[clampi(kind / 10 - 1, 0, IMPACTS.size() - 1)], 5, hit.position, -6.0)
+	if not struck.is_empty() and arm.kind == "blade":
+		sounds.play(Arms.sound(id, "IMPACT"), eye)
+	return struck
+
+## The flash of a shot, in its weapon's own look where it has one.
+func _flash(id: int, muzzle: Vector3, by: Node3D) -> void:
+	var look := Looks.of(id)
+	if look.is_empty():
+		effects.flash(muzzle, Arms.of(id).color, 0.12)
+	else:
+		effects.muzzle(muzzle, look, by is Player)
+		if by is Player and by.arsenal and look.has("lamp"):
+			by.arsenal.light_up(look.lamp[0], look.get("hand", 1.0), look.lamp[2])
+
+## Light in the eyes of a player near a burst.
+func glare(at: Vector3, color: Color) -> void:
+	for one in get_tree().get_nodes_in_group("player"):
+		if one is Player and one.hud:
+			var eye: Vector3 = one.camera.global_position
+			var share := 1.0 - smoothstep(8.0, 32.0, eye.distance_to(at))
+			if share <= 0.0:
+				continue
+			# A burst is wide: a pillar in between does not hide its light.
+			var near_it := at.move_toward(eye, minf(1.0, eye.distance_to(at) * 0.5))
+			var aside := (at - eye).cross(Vector3.UP).normalized() * 1.5
+			for spot: Vector3 in [near_it, near_it + aside, near_it - aside, near_it + Vector3.UP * 1.5]:
+				if can_see(eye, spot):
+					one.hud.glare(Color(color, color.a * share))
+					break
+
+static func scatter(way: Vector3, amount: float) -> Vector3:
+	if amount <= 0.0:
+		return way
+	var side := way.cross(Vector3.UP if absf(way.y) < 0.9 else Vector3.RIGHT).normalized()
+	var turn := randf() * TAU
+	var off := sqrt(randf()) * amount
+	return (way + side * cos(turn) * off + side.cross(way) * sin(turn) * off).normalized()
+
+## Hurts everything near a blast that is not behind cover, less at the edge.
+func blast(at: Vector3, radius: float, damage: float, by: Node3D, spared: Node3D) -> void:
+	for thing: Node3D in get_tree().get_nodes_in_group("hurtable"):
+		if thing == spared or thing.is_queued_for_deletion():
+			continue
+		var place: Vector3 = thing.middle() if thing.has_method("middle") else thing.global_position
+		var away := place.distance_to(at)
+		if away < radius and (thing is Breakable or can_see(at, place)):
+			thing.hurt(damage * (1.0 - away / radius), at, by)
+
+func nearest_in_view(from: Vector3, way: Vector3, by: Node3D) -> Node3D:
+	var best: Node3D
+	var score := 0.94
+	for thing: Node3D in get_tree().get_nodes_in_group("people"):
+		if thing == by or thing.health <= 0.0 or (by is Fighter and not by.hates(thing)):
+			continue
+		var fit := way.dot((thing.global_position - from).normalized())
+		if fit > score and can_see(from, thing.global_position):
+			score = fit
+			best = thing
+	return best
+
+## A loud noise wakes everyone near.
+func noise(at: Vector3, by: Node3D) -> void:
+	for thing: Fighter in get_tree().get_nodes_in_group("people"):
+		thing.hear(at, by)
+
+func leave_crumb(at: Vector3) -> void:
+	if trail.is_empty() or trail[-1].distance_to(at) > 1.0:
+		trail.append(at)
+		if trail.size() > CRUMBS:
+			trail.remove_at(0)
+
+func drop(id: int, at: Vector3) -> void:
+	var gift := Pickup.new()
+	if gift.setup({"class": "WeaponPowerup", "WeaponType": float(id), "Ammo": maxf(Arms.of(id).ammo * 0.4, 1.0)}, self):
+		add_child(gift)
+		gift.global_position = at
+		gift.settle(self)
+	else:
+		gift.free()
