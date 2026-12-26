@@ -6,6 +6,7 @@ signal chosen(journey: Dictionary)
 signal left ## back to the main menu
 
 const FIRST_LEVEL := "01_AMBUSH"
+const SOURCE := "https://github.com/Dinth/shogokai"
 const INK := Hud.INK
 const EDGE := Hud.EDGE
 
@@ -219,6 +220,11 @@ func _about_page() -> void:
 	_words("A free fan project, generated with an AI in a clean-room environment. It holds no files of the original game and needs a copy you own.", 18)
 	_words("Not affiliated with, endorsed by or supported by Warner Bros., Interplay, Monolith Productions, GOG or any other holder of rights or trademarks in the game. All names belong to their owners.", 18)
 	_gap(12.0)
+	_words("Licence", 24, Color.WHITE)
+	_words("Copyright (C) 2026 Dinth", 18)
+	_words("ShogoKai is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. This covers ShogoKai's own code only, not the original game.", 18)
+	_words("Source code: " + SOURCE, 18)
+	_gap(12.0)
 	_words("Made with Godot Engine", 24, Color.WHITE)
 	_words(Engine.get_license_text(), 14)
 	_gap(12.0)
@@ -234,6 +240,9 @@ func _about_page() -> void:
 	for one: String in texts:
 		_words(one, 18, Color.WHITE)
 		_words(texts[one], 14)
+	_gap(12.0)
+	_words("ShogoKai's licence in full", 24, Color.WHITE)
+	_words(FileAccess.get_file_as_string("res://LICENSE"), 14)
 
 func _pause_page() -> void:
 	_title("PAUSED", where)

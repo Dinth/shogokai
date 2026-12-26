@@ -130,3 +130,16 @@ every wind shaft; `check_looks.gd` tries the look of every weapon;
 `check_views.gd` checks moving surfaces, glass, lost pictures, lamps that light only
 models, windows onto the sky, and things that ride along; `check_menu.gd` walks through
 every page of the menus, a pause, and saved progress.
+
+## Licence
+
+Copyright (C) 2026 Dinth
+
+ShogoKai is free software: you can redistribute it and/or modify it under the terms of
+the GNU Affero General Public License as published by the Free Software Foundation,
+either version 3 of the License, or (at your option) any later version. It comes without
+any warranty. The full text is in [LICENSE](LICENSE).
+
+This covers ShogoKai's own code only. It gives no rights to Shogo: Mobile Armor Division,
+its name, files, story or art. The single-file programs also contain Godot Engine, which
+has its own licences; they are listed on the About page in the menu.

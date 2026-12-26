@@ -60,7 +60,7 @@ func _about(menu: Menu) -> void:
 	for one: Label in menu.find_children("*", "Label", true, false):
 		if not one.is_queued_for_deletion():
 			words += one.text
-	for piece: String in ["Not affiliated", "Juan Linietsky", "FreeType", "Permission is hereby granted"]:
+	for piece: String in ["Not affiliated", "Source code: https://", "GNU AFFERO GENERAL PUBLIC LICENSE", "END OF TERMS AND CONDITIONS", "Juan Linietsky", "FreeType", "Permission is hereby granted"]:
 		_note("about", words.contains(piece), "does not say: " + piece)
 	_key(KEY_ESCAPE)
 	_note("about", menu.page == "main", "Esc does not go back from About")
