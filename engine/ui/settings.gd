@@ -7,6 +7,10 @@ const QUALITY: PackedStringArray = ["Low", "Medium", "High"]
 ## Ways to smooth the edges in the picture. TAA is the one the game was tuned with.
 const SMOOTHING: PackedStringArray = ["Off", "FXAA", "SMAA", "TAA", "MSAA 2x", "MSAA 4x", "MSAA 8x", "1.5x picture"]
 const TAA := 3
+## With "Lamp glow" on: how bright a thing must be to shine past its edges, and
+## how much. Set by eye so that lamp faces and lit windows do and sand does not.
+const GLOW_FROM := 0.35
+const GLOW_STRENGTH := 1.0
 const LARGER := 7 ## the picture is drawn half as large again and brought down to the screen
 ## Every choice with what it starts as.
 const FIRST := {
@@ -27,13 +31,18 @@ const FIRST := {
 	"flash_shadows": true, ## the light of a shot or a blast throws shadows
 	"shafts": true, ## lamps and the sun light the haze, and smoke is a cloud that takes light
 	"dust": true, ## dust under feet, smoke from what is badly hit, wrecks that burn, air that wavers over fire
+	"glow": true, ## lamps, lit windows, flames and flashes shine a little beyond their edges
+	"haze": true, ## far things fade into the sky's colour out of doors; mist lies over water and in pits
+	"sun_beams": true, ## the sun's light streams past whatever stands before it
 	## What the original never did in a fight, each with its own switch.
 	"hit_places": true, ## where a shot lands decides how much it hurts and how the body gives
 	"blast_force": true, ## a blast throws whoever and whatever is near it
 	"tactics": true, ## enemies mind their friends, duck and use cover, see Tactics
+	"weapon_feel": true, ## a shot kicks the view and the weapon, leaves a streak and widens the aim point; a hit and a kill show and tick; a hit rocks a body and the last one shoves it
+	"critical_hits": true, ## now and then a hit strikes far harder and gives health back, as in the original: see Stage
 }
-const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust"] ## those on their own page of the menu
-const GAMEPLAY: PackedStringArray = ["hit_places", "blast_force", "tactics"] ## and those on theirs
+const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust", "glow", "haze", "sun_beams"] ## those on their own page of the menu
+const GAMEPLAY: PackedStringArray = ["hit_places", "blast_force", "tactics", "weapon_feel", "critical_hits"] ## and those on theirs
 const BUSES := {"sound": "Master", "effects": "Effects", "music": "Music"}
 ## What can be put on other keys, in the order the menu lists it.
 const ACTIONS := {
@@ -261,6 +270,11 @@ static func show_picture(air: Environment) -> void:
 	air.ssr_enabled = level >= 1
 	air.ssao_enabled = level >= 1
 	air.volumetric_fog_enabled = level >= 1
+	# "Lamp glow": what shines brightest in the view spreads a little past its edges.
+	var glow: bool = values.get("glow", true)
+	air.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE if glow else Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	air.glow_hdr_threshold = GLOW_FROM if glow else 1.0
+	air.glow_intensity = GLOW_STRENGTH if glow else 0.8
 	air.adjustment_enabled = values.bright != 100.0
 	air.adjustment_brightness = values.bright / 100.0
 	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192][level], true)

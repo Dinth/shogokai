@@ -2,9 +2,11 @@ extends SceneTree
 ## The gameplay changes, each with its switch on and off, without a screen:
 ## where a shot lands must decide its harm and the flinch; a blast must throw
 ## whoever and whatever is near; enemies must not shoot through their friends,
-## must duck and use cover and come out again; and the weapon keys that are not
-## numbers must choose.
-## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_gameplay.gd -- <game folder> <part 0-3>
+## must duck and use cover and come out again; the weapon keys that are not
+## numbers must choose; a shot must be felt, by whoever fires and whoever is hit;
+## and a critical hit must strike harder and give health back, as often as its
+## dice say. Part 5 also holds what was put right for three of the bosses.
+## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_gameplay.gd -- <game folder> <part 0-5>
 
 var stage: Stage
 var player: Player
@@ -84,6 +86,10 @@ func _run() -> void:
 		1: await _blast_force()
 		2: await _enemy_ai()
 		3: await _keys()
+		4: await _weapon_feel()
+		5:
+			await _criticals()
+			await _put_right()
 	print("GAMEPLAY part %d: %s" % [part, "all good" if failed == 0 else "%d FAILED" % failed])
 	quit(1 if failed else 0)
 
@@ -487,3 +493,442 @@ func _keys() -> void:
 	_key(KEY_Q)
 	await _wait(3.0)
 	_expect("and Q the one before", player.arsenal.held == player.arsenal.order[10], Arms.of(player.arsenal.held).name)
+
+func _streaks() -> int:
+	return stage.effects.get_children().filter(func(n: Node) -> bool: return n is MeshInstance3D and n.mesh is CylinderMesh).size()
+
+## Turns the player to where the view is open for some metres, and returns how far.
+func _open_view() -> float:
+	var best := 0.0
+	var turn := 0.0
+	for i in 16:
+		var way := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 16.0)
+		var eye := player.camera.global_position
+		var hit := stage.ray(eye, eye + way * 40.0, player, Stage.WORLD)
+		var far := 40.0 if hit.is_empty() else eye.distance_to(hit.position)
+		if far > best:
+			best = far
+			turn = TAU * i / 16.0
+	player.global_rotation.y = turn
+	player.camera.rotation.x = 0.0
+	return best
+
+func _weapon_feel() -> void:
+	print("weapon feel")
+	var kicks := {}
+	for id: int in Arms.table:
+		kicks[id] = Arms.kick(id)
+	_expect("a blade and a toy do not kick", kicks[20] == 0.0 and kicks[10] == 0.0 and kicks[21] == 0.0)
+	_expect("a shotgun kicks harder than a pistol, and that harder than a machine gun", kicks[14] > kicks[13] and kicks[13] > kicks[18] and kicks[18] > 0.1, "%.2f, %.2f, %.2f" % [kicks[14], kicks[13], kicks[18]])
+	_expect("a mech's cannon kicks hardest, a beam hardly, and what is lobbed is thrown", kicks[5] > 0.9 and kicks[8] == 1.0 and kicks[1] <= 0.1 and kicks[16] <= 0.55, "%.2f, %.2f, %.2f, %.2f" % [kicks[5], kicks[8], kicks[1], kicks[16]])
+	Arms.table[13]["kick"] = 0.77
+	_expect("a table may give its own", Arms.kick(13) == 0.77)
+	Arms.table[13].erase("kick")
+	await _load("MULTI/OF_SEC1")
+	var open := await _aim_with(15)
+	_expect("there is room to shoot into", open > 6.0, "%.0f m" % open)
+	var arms := player.arsenal
+	var hud := player.hud
+	var up := player.camera.rotation.x
+	var round := player.global_rotation.y
+	var rest := hud.gap()
+	var streaks := _streaks()
+	var sounds := stage.sounds.get_child_count()
+	arms._shoot()
+	var kicked := player.camera.rotation.x - up
+	_expect("a shot kicks the view up, by what the weapon is worth", kicked > Player.KICK * kicks[15] * 0.8 and kicked < Player.KICK * kicks[15] * 1.2, "%.2f degrees" % rad_to_deg(kicked))
+	_expect("and a touch aside at most", absf(angle_difference(round, player.global_rotation.y)) <= Player.KICK * kicks[15] * 0.36)
+	_expect("the weapon is thrown back", is_equal_approx(arms.jolt, kicks[15]) and arms.bloom > 0.3, "%.2f" % arms.jolt)
+	_expect("the aim point opens", hud.gap() > rest + 2.0, "%.1f from %.1f dots" % [hud.gap(), rest])
+	_expect("the bullet leaves a streak that begins before the gun", _streaks() == streaks + 1)
+	var heard: Node = stage.sounds.get_child(sounds) if stage.sounds.get_child_count() > sounds else null # the shot comes first, what it struck after
+	_expect("and sounds a touch higher or lower", heard != null and heard.pitch_scale >= 0.96 and heard.pitch_scale <= 1.04 and heard.pitch_scale != 1.0, "%.3f" % (heard.pitch_scale if heard else 0.0))
+	await _wait(0.1)
+	_expect("the weapon in hand sits back and tilts up", arms.position.z > 0.0 and arms.rotation.x > 0.0)
+	await _wait(1.5)
+	_expect("the view comes back to where it was aimed", absf(player.camera.rotation.x - up) < 0.0002 and absf(angle_difference(round, player.global_rotation.y)) < 0.0002 and player._kick == Vector2.ZERO, "%.4f degrees off" % rad_to_deg(player.camera.rotation.x - up))
+	_expect("and so do the weapon and the aim point", arms.jolt < 0.001 and is_equal_approx(arms.position.z, arms.jolt * 0.035) and absf(hud.gap() - rest) < 0.05)
+	for i in 30: # held down: it climbs to a height and stays there
+		arms._shoot()
+		await _wait(0.1)
+	var climbed := player.camera.rotation.x - up
+	_expect("held down, the view climbs a little and no more", climbed > 0.0 and climbed < Player.KICK * kicks[15] * 4.0, "%.2f degrees" % rad_to_deg(climbed))
+	await _wait(1.5)
+	player.camera.rotation.x = 1.495
+	arms._shoot()
+	_expect("it is never kicked past straight up", player.camera.rotation.x <= 1.5)
+	await _wait(1.5)
+	_expect("and comes back from there as well", absf(player.camera.rotation.x - 1.495) < 0.0002)
+	player.camera.rotation.x = 0.0
+	_expect("a weapon that scatters has a wider aim point", await _gap_of(14) > await _gap_of(15))
+	await _aim_with(5 if stage.mechs else 14)
+	player._shake = 0.0
+	arms._shoot()
+	_expect("a heavy weapon rattles the view as well", player._shake > 0.0 or Arms.kick(arms.held) < 0.6, "%.2f" % player._shake)
+	await _wait(1.5)
+
+	print("hit confirmation")
+	await _aim_with(15)
+	var foe := _place({}, 5.0)
+	foe.set_physics_process(false)
+	foe.health = 1e6
+	await _wait(0.2)
+	var eye := player.camera.global_position
+	var chest := foe.global_position + Vector3.UP * foe.half.y * 0.2
+	stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	_expect("a hit shows as ticks round the aim point", hud._hit > 0.0 and not hud._killed)
+	_expect("with a click", hud._tick != null and hud._tick.stream == Hud.click(false) and hud._tick.playing)
+	await _wait(0.5)
+	_expect("which go after a moment", hud._hit <= 0.0)
+	foe.health = 1.0
+	foe.armour = 0.0
+	stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	_expect("the last one shows red and longer, with a click of its own", hud._killed and is_equal_approx(hud._hit, Hud.KILL_SHOWN) and hud._tick.stream == Hud.click(true))
+	hud.struck(false)
+	_expect("and is not painted over by a hit just after it", hud._killed and hud._hit > Hud.HIT_SHOWN)
+	var short := Hud.click(false)
+	var long := Hud.click(true)
+	_expect("the clicks are short and made here", short.get_length() < 0.06 and long.get_length() > short.get_length() and long.get_length() < 0.15 and short.data != long.data)
+	await _wait(0.6)
+	var friend := _place({"class": "UCA_Trooper"}, 5.0, 2.0)
+	_expect("something that is not hurt by the player shows nothing", hud._hit <= 0.0 and friend != null)
+
+	print("bodies answer")
+	Settings.values.critical_hits = false # the dice have their own part
+	await _aim_with(15)
+	foe = _place({}, 5.0)
+	foe.set_physics_process(false)
+	foe.health = 1e6
+	await _wait(0.2)
+	eye = player.camera.global_position
+	chest = foe.global_position + Vector3.UP * foe.half.y * 0.2
+	stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	var rocked := foe._reel
+	_expect("a hit rocks the body the way the shot flew", rocked.z > 0.2 and absf(rocked.x) < rocked.z * 0.3 and rocked.length() <= 1.0, "%.2f" % rocked.z)
+	foe._sway(1.0 / 60.0)
+	_expect("it leans and steps back, a little", foe.view.rotation.x > 0.02 and foe.view.rotation.x < Fighter.LEAN and foe.view.position.z > 0.01 and foe.view.position.z < Fighter.STEP * foe.half.y, "%.1f degrees, %.0f cm" % [rad_to_deg(foe.view.rotation.x), foe.view.position.z * 100.0])
+	var stood := foe.global_position
+	for i in 60:
+		foe._sway(1.0 / 60.0)
+	_expect("and is upright again within a second, where it stood", foe._reel == Vector3.ZERO and foe.view.rotation == Vector3.ZERO and foe.view.position.x == 0.0 and foe.view.position.z == 0.0 and foe.global_position == stood)
+	for i in 12:
+		stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	_expect("many hits rock it no further than one hard one", foe._reel.length() <= 1.0001 and foe._reel.length() > 0.9, "%.2f" % foe._reel.length())
+	var heavy := _place({"class": "CMC_AVC", "Filename": "Models\\Enemies\\Mca\\AVC_MEV.abc"}, 5.0, 3.0)
+	if heavy:
+		heavy.set_physics_process(false)
+		heavy._rock(Vector3.BACK, heavy.full)
+		heavy._sway(1.0 / 60.0)
+		foe._reel = Vector3(0.0, 0.0, 1.0)
+		foe._sway(1.0 / 60.0)
+		_expect("a machine is stiffer", heavy.machine and absf(heavy.view.rotation.x) + absf(heavy.view.rotation.z) < foe.view.rotation.x * 0.6)
+		heavy.queue_free()
+	await _clear()
+
+	foe = _place({}, 5.0)
+	await _wait(0.2)
+	foe.health = 1.0
+	stood = foe.global_position
+	eye = player.camera.global_position
+	chest = foe.global_position + Vector3.UP * foe.half.y * 0.2
+	var along := Vector3(chest.x - eye.x, 0.0, chest.z - eye.z).normalized()
+	stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	_expect("the shot that kills shoves the body the way it flew", foe.mood == Fighter.Mood.DEAD and foe._slides and Vector3(foe.velocity.x, 0.0, foe.velocity.z).normalized().dot(along) > 0.98 and foe.velocity.y > 0.0, "%.1f m/s" % foe.velocity.length())
+	await _wait(1.5)
+	var slid := (foe.global_position - stood).dot(along)
+	_expect("it slides a little and lies still", slid > 0.12 and slid < 1.6 and not foe._slides, "%.2f m" % slid)
+	var lies := foe.global_position
+	await _wait(0.5)
+	_expect("for good", foe.global_position.distance_to(lies) < 0.01)
+	await _clear()
+	foe = _place({}, 5.0)
+	await _wait(0.2)
+	foe.health = 1.0
+	stood = foe.global_position
+	chest = foe.global_position + Vector3.UP * foe.half.y * 0.2
+	stage.fire(14, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	await _wait(1.5)
+	var far := (foe.global_position - stood).dot(along)
+	_expect("a load of shot shoves as one, and further, though its first pellet killed", foe.mood == Fighter.Mood.DEAD and far > slid * 1.5 and far < 2.5, "%.2f m" % far)
+	await _clear()
+
+	print("view punch")
+	_expect("only a mech's heaviest guns punch the view", kicks[5] >= Player.PUNCH_FROM and kicks[8] >= Player.PUNCH_FROM and Arms.table.keys().filter(func(id: int) -> bool: return Arms.of(id).mech and kicks[id] >= Player.PUNCH_FROM).size() == 2)
+	await _aim_with(14)
+	await _wait(1.0)
+	var wide := player.camera.fov
+	arms._shoot()
+	_expect("a shotgun on foot does not", player._punch == 0.0 and absf(player.camera.fov - wide) < 0.01)
+	await _wait(1.5)
+	Arms.table[14]["mech"] = true
+	Arms.table[14]["kick"] = 1.0
+	arms._shoot()
+	_expect("such a gun throws the eye back and opens the view", is_equal_approx(player._punch, Player.PUNCH_BACK) and player.camera.fov > wide + Player.PUNCH_WIDER * 0.5, "%.1f degrees" % (player.camera.fov - wide))
+	await _wait(0.05)
+	_expect("the eye sits back", player.camera.position.z > 0.01 and player.camera.position.z <= Player.PUNCH_BACK)
+	await _wait(0.6)
+	_expect("and both are back in a moment", player._punch == 0.0 and player.camera.position.z == 0.0 and absf(player.camera.fov - wide) < 0.05, "%.3f degrees, %.4f m" % [player.camera.fov - wide, player.camera.position.z])
+	await _wait(1.0)
+
+	print("switched off")
+	Settings.values.weapon_feel = false
+	arms._shoot()
+	_expect("without weapon feel the heavy gun punches nothing", player._punch == 0.0 and absf(player.camera.fov - wide) < 0.05)
+	Arms.table[14]["mech"] = false
+	Arms.table[14].erase("kick")
+	await _wait(1.0)
+	await _aim_with(15)
+	up = player.camera.rotation.x
+	streaks = _streaks()
+	sounds = stage.sounds.get_child_count()
+	arms._shoot()
+	heard = stage.sounds.get_child(sounds) if stage.sounds.get_child_count() > sounds else null
+	_expect("without weapon feel a shot moves neither the view nor the weapon", player.camera.rotation.x == up and arms.jolt < 0.001 and arms.bloom < 0.001 and player._kick == Vector2.ZERO, "%.4f, %.4f, %.4f" % [player.camera.rotation.x - up, arms.jolt, arms.bloom])
+	_expect("the aim point stays as it was, the bullet leaves no streak and sounds as recorded", hud.gap() == 5.0 and _streaks() == streaks and heard != null and heard.pitch_scale == 1.0)
+	foe = _place({}, 5.0)
+	foe.set_physics_process(false)
+	foe.health = 1e6
+	await _wait(0.2)
+	chest = foe.global_position + Vector3.UP * foe.half.y * 0.2
+	eye = player.camera.global_position
+	var before := foe.health
+	stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	_expect("and a hit hurts and shows nothing", foe.health < before and hud._hit <= 0.0)
+	_expect("nor does it rock the body", foe._reel == Vector3.ZERO)
+	foe.set_physics_process(true)
+	foe.health = 1.0
+	stood = foe.global_position
+	stage.fire(15, eye, (chest - eye).normalized(), arms.muzzle(), player)
+	await _wait(1.0)
+	_expect("and the dead fall where they stood", foe.mood == Fighter.Mood.DEAD and not foe._slides and Vector2(foe.global_position.x - stood.x, foe.global_position.z - stood.z).length() < 0.03)
+	Settings.values.weapon_feel = true
+	Settings.values.critical_hits = true
+
+## A seed for the dice of critical hits whose first throw is under "chance", or
+## is not: with it a test knows what the next pull brings.
+func _seed_for(chance: float, lucky: bool) -> int:
+	var dice := RandomNumberGenerator.new()
+	for one in range(1, 5000):
+		dice.seed = one
+		if (dice.randf() < chance) == lucky:
+			return one
+	return 0
+
+func _luck(chance: float, lucky: bool) -> void:
+	stage._luck_ready = true
+	stage.luck.seed = _seed_for(chance, lucky)
+
+func _criticals() -> void:
+	print("critical hits")
+	await _load("MULTI/OF_SEC1")
+	Settings.values.hit_places = false # plain harm, to count with
+	await _aim_with(15)
+	var arms := player.arsenal
+	var hud := player.hud
+	_expect("the original's own sound and line are there", stage.sounds.has(Stage.CRITICAL_SOUND) and stage.texts.line(Stage.CRITICAL_LINE) == "CRITICAL HIT!", stage.texts.line(Stage.CRITICAL_LINE))
+	_expect("the dice can be set for a test", _seed_for(Stage.LUCK, true) > 0 and _seed_for(Stage.LUCK, false) > 0 and _seed_for(Stage.ENEMY_LUCK, true) > 0)
+	var foe := _place({}, 5.0)
+	foe.set_physics_process(false)
+	foe.health = 1e6
+	await _wait(0.2)
+	var eye := player.camera.global_position
+	var chest := foe.global_position + Vector3.UP * foe.half.y * 0.2
+	var aim := (chest - eye).normalized()
+	var usual: float = Arms.of(15).damage
+	player.most = 100.0
+	player.health = 50.0
+	_luck(Stage.LUCK, false)
+	var before := foe.health
+	stage.fire(15, eye, aim, arms.muzzle(), player)
+	_expect("most hits are as they were", is_equal_approx(before - foe.health, usual) and stage.criticals == 0 and player.health == 50.0, "%.0f" % (before - foe.health))
+	_luck(Stage.LUCK, true)
+	before = foe.health
+	var sounds := stage.sounds.played
+	stage.fire(15, eye, aim, arms.muzzle(), player)
+	_expect("a lucky one strikes three times as hard", is_equal_approx(before - foe.health, usual * Stage.CRITICAL) and stage.criticals == 1, "%.0f" % (before - foe.health))
+	_expect("and gives a tenth of full health back", is_equal_approx(player.health, 60.0), "%.0f" % player.health)
+	_expect("with the original's line on the screen and one more sound", hud._message == "CRITICAL HIT!" and hud._message_left > 1.0 and stage.sounds.played >= sounds + 2)
+	_expect("and large violet ticks round the aim point", hud._lucky and hud._killed and is_equal_approx(hud._hit, Hud.KILL_SHOWN))
+	await _wait(0.6)
+	_luck(Stage.LUCK, false)
+	stage.fire(15, eye, aim, arms.muzzle(), player)
+	_expect("which the next plain hit does not have", not hud._lucky and not hud._killed and hud._hit > 0.0)
+	player.health = 96.0
+	_luck(Stage.LUCK, true)
+	stage.fire(15, eye, aim, arms.muzzle(), player)
+	_expect("never more health than full", player.health == 100.0 and stage.criticals == 2)
+	player.health = 250.0
+	_luck(Stage.LUCK, true)
+	stage.fire(15, eye, aim, arms.muzzle(), player)
+	_expect("and none taken from who has more", player.health == 250.0)
+	player.health = 50.0
+
+	var dice := RandomNumberGenerator.new()
+	dice.seed = _seed_for(Stage.LUCK, true)
+	dice.randf()
+	var second := dice.randf()
+	_luck(Stage.LUCK, true)
+	before = foe.health
+	var crowned := stage.criticals
+	player.global_position += (foe.global_position - player.global_position) * 0.5 # close, so that most pellets land
+	await _wait(0.1)
+	eye = player.camera.global_position
+	aim = (chest - eye).normalized()
+	stage.fire(14, eye, aim, arms.muzzle(), player)
+	var pellets: float = (before - foe.health) / (Arms.of(14).damage * Stage.CRITICAL)
+	_expect("a load of shot is lucky as a whole: every pellet, one roll, one reward", pellets >= 3.0 and is_equal_approx(pellets, roundf(pellets)) and stage.criticals == crowned + 1 and is_equal_approx(player.health, 60.0) and is_equal_approx(stage.luck.randf(), second), "%.1f pellets" % pellets)
+
+	before = foe.health
+	crowned = stage.criticals
+	player.health = 1e6 # the blasts of the next two reach the player too
+	_luck(Stage.LUCK, true)
+	Shot.go_off(stage, 19, chest, 1.0, player, foe, aim)
+	_expect("a rocket that strikes somebody can be lucky too, once", is_equal_approx(before - foe.health, Arms.of(19).damage * Stage.CRITICAL) and stage.criticals == crowned + 1, "%.0f" % (before - foe.health))
+	before = foe.health
+	crowned = stage.criticals
+	_luck(Stage.LUCK, true)
+	Shot.go_off(stage, 19, chest + Vector3.UP * 0.3, 1.0, player, null, aim)
+	_expect("its blast alone never is", before - foe.health < Arms.of(19).damage and stage.criticals == crowned)
+	_expect("the player is still standing", player.health > 0.0 and player.is_in_group("hurtable"))
+	player.health = 50.0
+
+	var friend := _place({"class": "UCA_Trooper"}, 2.5, 1.5)
+	friend.set_physics_process(false)
+	friend.health = 1e6
+	await _wait(0.2)
+	var breast := friend.global_position + Vector3.UP * friend.half.y * 0.2
+	_luck(Stage.LUCK, true)
+	stage.fire(15, eye, (breast - eye).normalized(), arms.muzzle(), player)
+	_expect("a friend is never hit that way", is_equal_approx(1e6 - friend.health, usual) and stage.criticals == crowned)
+	friend.queue_free()
+	_luck(Stage.LUCK, true)
+	stage.fire(21, eye, aim, arms.muzzle(), player)
+	_expect("nor anybody with the toy", stage.criticals == crowned)
+	await _wait(0.2)
+
+	print("against the player")
+	player.health = 80.0
+	player.armour = 0.0
+	foe.health = 40.0
+	foe.full = 80.0
+	hud._message_left = 0.0
+	player._shake = 0.0
+	var from := foe.eye()
+	var back := (player.global_position - from).normalized()
+	_luck(Stage.ENEMY_LUCK, false)
+	stage.fire(15, from, back, from, foe, 0.5)
+	_expect("an enemy's shot is mostly as it was", is_equal_approx(player.health, 80.0 - usual * 0.5) and stage.criticals == crowned and foe.health == 40.0, "%.0f" % player.health)
+	player.health = 80.0
+	_luck(Stage.ENEMY_LUCK, true)
+	stage.fire(15, from, back, from, foe, 0.5)
+	_expect("a lucky one hurts twice as much", is_equal_approx(player.health, 80.0 - usual * 0.5 * Stage.ENEMY_CRITICAL) and stage.criticals == crowned + 1, "%.0f" % player.health)
+	_expect("heals the enemy by a tenth", is_equal_approx(foe.health, 48.0), "%.0f" % foe.health)
+	_expect("and jolts the view, with no line", player._shake > 0.0 and hud._message_left <= 0.0)
+	_expect("an enemy is lucky less often, and less hard", Stage.ENEMY_LUCK < Stage.LUCK * 0.5 and Stage.ENEMY_CRITICAL < Stage.CRITICAL)
+	var worst := 0.0
+	for id: int in Arms.table:
+		if not Arms.of(id).mech:
+			worst = maxf(worst, Arms.of(id).damage * Arms.of(id).get("pellets", 1) * 0.5 * Stage.ENEMY_CRITICAL)
+	_expect("no lucky hit kills who is whole and armoured, on foot", worst < 150.0, "%.0f at the worst" % worst)
+
+	print("how often")
+	var hits := 0
+	stage.luck.seed = 99
+	for i in 20000:
+		hits += int(stage.critical(player, 15))
+	_expect("about one pull in twenty-five of the player's", absf(hits / 20000.0 - Stage.LUCK) < 0.006, "%.1f in a hundred" % (hits / 200.0))
+	hits = 0
+	for i in 20000:
+		hits += int(stage.critical(foe, 15))
+	_expect("and three in two hundred of an enemy's", absf(hits / 20000.0 - Stage.ENEMY_LUCK) < 0.004, "%.1f in a hundred" % (hits / 200.0))
+
+	print("switched off")
+	Settings.values.critical_hits = false
+	foe.health = 1e6
+	player.health = 50.0
+	crowned = stage.criticals
+	_luck(Stage.LUCK, true)
+	dice.seed = stage.luck.seed
+	stage.fire(15, eye, aim, arms.muzzle(), player)
+	_expect("without the switch no hit is lucky and no dice are thrown", is_equal_approx(1e6 - foe.health, usual) and stage.criticals == crowned and player.health == 50.0 and is_equal_approx(stage.luck.randf(), dice.randf()))
+	Settings.values.critical_hits = true
+	Settings.values.hit_places = true
+	await _clear()
+
+func _put_right() -> void:
+	print("put right")
+	Settings.values.critical_hits = false
+	player.most = 100.0
+	player.health = 100.0
+	player.armour = 0.0
+	var sam := _place({"class": "Samantha", "Filename": "Models\\Characters\\Samantha.abc", "WeaponId": 1.0}, 6.0)
+	_expect("Samantha is as strong on foot as in her mech", sam != null and sam.full == 700.0 and not sam.machine, "%.0f" % (sam.full if sam else 0.0))
+	if sam:
+		sam.queue_free()
+	await _wait(0.2)
+
+	# Who may see all round, and who may not.
+	var open := _open_view()
+	var gap := minf(open - 1.5, 8.0)
+	var keen := _place({"VisibleRange": Fighter.WATCHFUL}, gap, -0.8)
+	var usual := _place({"VisibleRange": 2000.0, "HearingRange": 100.0}, gap, 0.8)
+	keen._o["HearingRange"] = 100.0
+	keen._hearing = 100.0 * Fighter.UNIT
+	for one: Fighter in [keen, usual]:
+		one.global_rotation.y = player.global_rotation.y # its back to the player
+		one._yaw = one.global_rotation.y
+	_expect("both stand with their backs to the player, in plain view", gap > 4.0 and stage.can_see(keen.eye(), player.global_position) and stage.can_see(usual.eye(), player.global_position) and (-keen.global_basis.z).dot((player.global_position - keen.global_position).normalized()) < -0.9, "%.0f m" % gap)
+	await _wait(1.0)
+	_expect("who was given the whole place to watch notices the player behind", keen.mood == Fighter.Mood.FIGHT and keen.target == player)
+	_expect("anybody else does not", usual.mood == Fighter.Mood.IDLE)
+	await _clear()
+
+	# A full-size mech among people on foot.
+	var foe := _place({}, 5.0)
+	foe.set_physics_process(false)
+	foe._aim = 0.0
+	foe.target = player
+	await _wait(0.2)
+	var whole: float = Arms.of(15).damage * 0.5
+	foe._shoot()
+	_expect("an enemy's shot does half the weapon's harm", is_equal_approx(100.0 - player.health, whole), "%.1f" % (100.0 - player.health))
+	player.health = 100.0
+	foe._size = 5.0
+	foe._shoot()
+	_expect("a giant's does a good third of that to the player on foot", not stage.mechs and is_equal_approx(100.0 - player.health, whole * Fighter.GIANT_HARM), "%.1f" % (100.0 - player.health))
+	player.health = 100.0
+	stage.mechs = true
+	foe._shoot()
+	_expect("and all of it among mechs", is_equal_approx(100.0 - player.health, whole))
+	stage.mechs = false
+	player.health = 100.0
+	await _clear()
+
+	print("the F key")
+	Player.may_fly = false
+	_key(KEY_F)
+	await _wait(0.1)
+	_expect("F does nothing in a game", not player.flying)
+	Player.may_fly = true
+	_key(KEY_F)
+	await _wait(0.1)
+	_expect("it lets go of the ground when the game was started with --fly", player.flying)
+	_key(KEY_F)
+	await _wait(0.1)
+	_expect("and takes it again", not player.flying)
+	Player.may_fly = false
+	Settings.values.critical_hits = true
+
+## Takes a weapon in hand and looks where the view is open. Returns how far.
+func _aim_with(id: int) -> float:
+	player.arsenal.give_all()
+	if player.arsenal.held != id:
+		player.arsenal.choose(id)
+		await _wait(2.5)
+	var open := _open_view()
+	await _wait(0.2)
+	return open
+
+func _gap_of(id: int) -> float:
+	await _aim_with(id)
+	return player.hud.gap()

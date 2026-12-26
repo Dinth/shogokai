@@ -1,5 +1,5 @@
 extends Node3D
-## Options after "--": --game=<folder> --level=<name> [--mod=<folder>] [--sky=generated] [--fog=level] [--body=foot|foot7|mech|mech1|mech4] [--shots=<folder>] [--empty] [--arms=all] [--start=<start point>] [--music=0..100]
+## Options after "--": --game=<folder> --level=<name> [--mod=<folder>] [--sky=generated] [--fog=level] [--body=foot|foot7|mech|mech1|mech4] [--shots=<folder>] [--empty] [--arms=all] [--start=<start point>] [--music=0..100] [--fly]
 ## Without --level the main menu opens.
 
 ## Where the player goes next and with what, kept while levels change.
@@ -23,6 +23,7 @@ func _ready() -> void:
 		var pair := arg.trim_prefix("--").split("=", true, 1)
 		options[pair[0]] = pair[1] if pair.size() > 1 else ""
 	var folder: String = options.get("game", _game_folder())
+	Player.may_fly = options.has("fly")
 	var level: String = journey.get("level", options.get("level", "06_ENTRANCE"))
 	var files := GameFiles.new()
 	if files.mount_archive(folder.path_join("SHOGO.REZ")) != OK:

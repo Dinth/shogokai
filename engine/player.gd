@@ -13,6 +13,14 @@ const KEYS := {
 	## A mech carries twelve weapons and the number keys end at ten; the original has no key for these three.
 	"last_weapon": [KEY_Q], "weapon_11": [KEY_MINUS], "weapon_12": [KEY_EQUAL],
 }
+const KICK := 0.016 ## radians the hardest weapon turns the view up by with one shot
+const KICK_BACK := 9.0 ## how fast the view comes back, per second
+## A mech's heaviest guns, those that kick this hard or harder, punch the view as
+## well: the eye is thrown back by so many metres and the view opens by so many
+## degrees, and both are back within a quarter of a second.
+const PUNCH_FROM := 0.9
+const PUNCH_BACK := 0.05
+const PUNCH_WIDER := 2.2
 const BUTTONS := {"fire": MOUSE_BUTTON_LEFT, "zoom": MOUSE_BUTTON_RIGHT}
 const VIEW := 73.74 ## 90 degrees wide on a 4:3 screen, wider on wide screens
 ## Sizes and speeds in level units, measured by timing and observing play.
@@ -56,6 +64,7 @@ var _stroke := 0.0
 var _choke := 0.0
 var half_height := 0.9
 var flying := false
+static var may_fly := false ## F lets go of the ground: only when the game was started with --fly, for looking round a level
 var camera := Camera3D.new()
 ## 1 when standing, 0 when fully crouched.
 var stance := 1.0
@@ -78,6 +87,8 @@ var _hurt_quiet := 0.0
 var _shake := 0.0 ## how hard a blast is shaking the view, 1 at most
 var _dice := RandomNumberGenerator.new() ## the shaking has its own, so it never changes the luck of a fight
 var _blown := 0.0 ## seconds for which a blast's throw is still carrying the body through the air
+var _kick := Vector2.ZERO ## what shots have turned the view by, up and aside, and it has yet to come back from
+var _punch := 0.0 ## metres a heavy gun has thrown the eye back by
 
 ## Hands the player health, weapons and a display.
 func arm(for_stage: Stage, mech: bool) -> void:
@@ -282,6 +293,41 @@ func _apply_stance(value: float) -> void:
 
 func _place_camera() -> void:
 	camera.position.y = _collider.position.y + lerpf(body.crouched_eye, body.eye, stance) * UNIT + _camera_lag
+	camera.position.z = _punch
+
+## A shot kicks the view up and a touch aside, harder for a heavier weapon
+## ("hard" is 0 to 1). The view comes back by as much as it was kicked, so the
+## aim ends where it was unless the mouse moved it.
+func recoil(hard: float) -> void:
+	if health <= 0.0 or stage and stage.story.watching():
+		return
+	var up := KICK * hard * _dice.randf_range(0.85, 1.15)
+	var aside := KICK * hard * _dice.randf_range(-0.35, 0.35)
+	up = minf(up, 1.5 - camera.rotation.x) # no further than straight up
+	camera.rotation.x += up
+	rotate_y(aside)
+	_kick += Vector2(up, aside)
+	if hard >= 0.6:
+		shake(hard * 0.22) # a cannon rattles the frame as well
+
+## The punch of a mech's heaviest guns, "hard" as for recoil. The view's width
+## finds its own way back, as it does after zooming.
+func punch(hard: float) -> void:
+	if health <= 0.0 or stage and stage.story.watching():
+		return
+	_punch = PUNCH_BACK * hard
+	camera.fov += PUNCH_WIDER * hard
+
+func _settle_kick(delta: float) -> void:
+	_punch = 0.0 if _punch < 0.0005 else _punch * exp(-16.0 * delta)
+	if _kick == Vector2.ZERO:
+		return
+	var back := _kick * (1.0 - exp(-KICK_BACK * delta))
+	if _kick.length() < 0.0002:
+		back = _kick
+	camera.rotation.x = clampf(camera.rotation.x - back.x, -1.5, 1.5)
+	rotate_y(-back.y)
+	_kick -= back
 
 ## A blast nearby shakes the view for a moment.
 func shake(amount: float) -> void:
@@ -346,7 +392,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _choose_by(event):
 			return
 		match event.physical_keycode:
-			KEY_F: flying = not flying
+			KEY_F:
+				if may_fly:
+					flying = not flying
 			KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
 				var slot := posmod(event.physical_keycode - KEY_1, 10)
 				if arsenal and slot < arsenal.order.size(): # on foot there are nine, so 0 picks nothing
@@ -477,6 +525,7 @@ func _physics_process(delta: float) -> void:
 	_camera_lag *= exp(-12.0 * delta)
 	_place_camera()
 	_shudder(delta)
+	_settle_kick(delta)
 	if stage:
 		_run_arms(delta)
 		_let_go -= delta

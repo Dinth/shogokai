@@ -43,7 +43,8 @@ func loop(path: String) -> AudioStream:
 	return _loops[key]
 
 ## Plays at a spot in the level, or straight to the player without one.
-func play(path: String, at := Vector3.INF, volume := 0.0, far := 60.0) -> void:
+## "pitch" is how much higher (over 1) or lower it sounds.
+func play(path: String, at := Vector3.INF, volume := 0.0, far := 60.0, pitch := 1.0) -> void:
 	if path == "" or not is_inside_tree():
 		return
 	var sound := stream(path)
@@ -54,6 +55,7 @@ func play(path: String, at := Vector3.INF, volume := 0.0, far := 60.0) -> void:
 		var direct := AudioStreamPlayer.new()
 		direct.stream = sound
 		direct.volume_db = volume
+		direct.pitch_scale = pitch
 		direct.bus = "Effects"
 		direct.finished.connect(direct.queue_free)
 		add_child(direct)
@@ -62,6 +64,7 @@ func play(path: String, at := Vector3.INF, volume := 0.0, far := 60.0) -> void:
 	var placed := AudioStreamPlayer3D.new()
 	placed.stream = sound
 	placed.volume_db = volume
+	placed.pitch_scale = pitch
 	placed.bus = "Effects"
 	placed.unit_size = NEAR
 	placed.max_distance = far

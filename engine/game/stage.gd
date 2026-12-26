@@ -6,6 +6,7 @@ extends Node3D
 signal leaving(level: String, start: String, briefing: String)
 
 const IMPACTS := ["STONE", "METAL", "WOOD", "GLASS", "ENERGY", "STONE", "TERRAIN", "CLOTH", "PLASTIC"] ## sounds of bullets
+const OWN_STREAK := 0.6 ## metres before the gun where the streak of the player's own shot begins
 const WORLD := 1 ## collision layers
 const PEOPLE := 2
 const PLAYERS := 4
@@ -21,7 +22,22 @@ const STEADY := 0.36 ## light that people and props get anywhere, measured on th
 const MODEL_LAMP := 0.5 ## strength of lamps for models only, measured on the docked airship
 const FROM_FLOOR := 0.25 ## and how much a bright floor adds
 const FORCE := 2.0 ## speed a blast gives at its middle: metres a second for each metre it reaches
+## With "Critical hits": now and then a pull of the trigger that hits strikes far harder than the weapon does, and
+## whoever fired gets some health back. The original had them, with its own line of text and its own sound; how
+## often, how hard and how much it gave back is not written down anywhere, so these numbers are ShogoKai's own.
+const LUCK := 0.04 ## the player's chance, for each pull that hits an enemy
+const ENEMY_LUCK := 0.015 ## and an enemy's against the player
+const CRITICAL := 3.0 ## times the usual harm from the player
+const ENEMY_CRITICAL := 2.0 ## and from an enemy: it must not kill the healthy outright
+const CRITICAL_HEALS := 0.1 ## the share of full health that comes back
+const CRITICAL_LINE := 1010 ## "CRITICAL HIT!" in the game's own texts
+const CRITICAL_SOUND := "SOUNDS/WEAPONS/CRITICALHIT.WAV"
+const VIOLET := Color(0.72, 0.3, 1.0) ## the burst where one lands
 
+var _pitch := RandomNumberGenerator.new() ## its own dice, so the sound of a shot never changes the luck of a fight
+var luck := RandomNumberGenerator.new() ## and critical hits theirs, so the switch changes nothing else
+var _luck_ready := false
+var criticals := 0 ## how many have landed in this level
 var models: ModelLibrary
 var sounds: SoundBox
 var effects: Effects
@@ -37,6 +53,7 @@ var sky: SkyView
 var air: Environment
 var music: MusicPlayer
 var media: Array[Medium] = []
+var mists: Array[Mist] = [] ## over pools and in pits, with "Distance haze and mist"
 var ripples: Ripples ## only where there is a liquid
 var sun_way := Vector3.ZERO ## towards the sun, where the level has one
 const LAMP_SQUARE := 6.0 ## metres along a square of ground in the list of lamps
@@ -91,11 +108,37 @@ func setup(files: GameFiles, builder: LevelBuilder, world: WorldFile, sound_file
 		ripples = Ripples.new()
 		add_child(ripples)
 		ripples.setup(self)
+	_add_mist(builder)
 	air = builder.air
 	sky = builder.sky_view
 	add_child(events)
 	add_child(story)
 	story.setup(self)
+
+## "Distance haze and mist": mist over every pool, and murk in the pits that
+## have no floor, where the level's air does not hide that already.
+func _add_mist(builder: LevelBuilder) -> void:
+	var places: Array[Mist] = []
+	var pools: Array[AABB] = []
+	for medium in media:
+		# two liquids in one place, as some levels have them, share one mist
+		if medium.kind == "liquid" and not pools.any(func(pool: AABB) -> bool: return pool.intersection(medium.box).get_volume() > medium.box.get_volume() * 0.5):
+			pools.append(medium.box)
+			var one := Mist.new()
+			places.append(one if one.over(medium, light) else null)
+			if places[-1] == null:
+				one.free()
+	if not builder.stats.has("mist"):
+		for one in get_children():
+			if one is Hazard and one.bottomless:
+				var murk := Mist.new()
+				places.append(murk if murk.within(one.box) else null)
+				if places[-1] == null:
+					murk.free()
+	for one in places:
+		if one:
+			add_child(one)
+			mists.append(one)
 
 ## A model with the first skin that exists.
 func make(path: String, skins: PackedStringArray, scale_by := 1.0) -> ModelView:
@@ -399,7 +442,9 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 	var struck: Array[Node3D] = []
 	if arm.is_empty():
 		return struck
-	sounds.play(Arms.sound(id, "FIRE"), muzzle)
+	var feel: bool = by is Player and Settings.values.get("weapon_feel", true)
+	# The same sound many times a second is a drone: each shot a touch higher or lower.
+	sounds.play(Arms.sound(id, "FIRE"), muzzle, 0.0, 60.0, _pitch.randf_range(0.96, 1.04) if feel else 1.0)
 	if arm.kind == "shot":
 		var shot := Shot.new()
 		shot.launch(self, id, eye, scatter(way, loose), by, harm)
@@ -408,6 +453,10 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 	var reach: float = arm.get("reach", 20000.0) * LevelBuilder.UNIT
 	if arm.kind == "ray" and not arm.get("quiet", false) and not arm.has("beam"):
 		_flash(id, muzzle, by)
+	var rolled := false
+	var lucky := false
+	var crowned: Node3D
+	var crowned_at := Vector3.ZERO
 	for i in arm.get("pellets", 1):
 		var to := eye + scatter(way, arm.get("spread", 0.0) + loose) * reach
 		var hit := ray(eye, to, by)
@@ -425,17 +474,25 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 			if hit:
 				effects.beam_hit(hit.position, hit.normal, hit.collider is StaticBody3D and not hit.collider is Prop, hit.collider)
 				sounds.play(Arms.sound(id, "IMPACT"), hit.position)
-		elif arm.kind == "ray" and not arm.get("quiet", false) and not by is Player: # only shots of others show their path
+		elif arm.kind == "ray" and not arm.get("quiet", false) and not by is Player: # shots of others show their path
 			effects.tracer(muzzle, end, arm.color, 0.005)
+		elif arm.kind == "ray" and not arm.get("quiet", false) and feel and muzzle.distance_to(end) > OWN_STREAK * 2.0:
+			# The player's own, from a little way before the gun: at the mouth it would fill the view.
+			effects.tracer(muzzle + (end - muzzle).normalized() * OWN_STREAK, end, arm.color, 0.008 if arm.mech else 0.0028, 0.09)
 		if hit.is_empty():
 			continue
 		var body: Node3D = hit.collider
 		if body.has_method("hurt"):
 			struck.append(body)
-			if body is Fighter:
-				body.struck(arm.damage * harm, hit.position, by, (end - eye).normalized())
-			else:
-				body.hurt(arm.damage * harm, hit.position, by)
+			var fought := fights(by, body)
+			if fought and not rolled: # once for a pull, however many pellets it has
+				rolled = true
+				lucky = critical(by, id)
+			var worth := harm_of(arm.damage * harm, by, lucky and fought)
+			land(body, worth, hit.position, by, (end - eye).normalized(), worth * arm.get("pellets", 1))
+			if lucky and fought and crowned == null:
+				crowned = body
+				crowned_at = hit.position
 		if body is Fighter and body.machine and not arm.has("beam") and Settings.values.get("impacts", true):
 			effects.sparks(hit.position, hit.normal, Color(1.0, 0.85, 0.5), 2.2) # armour answers with a shower of them
 		if body is Fighter and not body.machine:
@@ -452,7 +509,62 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 				sounds.play_any("SOUNDS/WEAPONS/IMPACTS/%s/IMPACT" % IMPACTS[clampi(kind / 10 - 1, 0, IMPACTS.size() - 1)], 5, hit.position, -6.0)
 	if not struck.is_empty() and arm.kind == "blade":
 		sounds.play(Arms.sound(id, "IMPACT"), eye)
+	if crowned:
+		crown(by, crowned, crowned_at)
 	return struck
+
+## True when a hit of "by" on "body" is one in a fight the player is in: the
+## player's on an enemy, or an enemy's on the player. Only those can be critical.
+func fights(by: Node3D, body: Node3D) -> bool:
+	if not is_instance_valid(by) or not is_instance_valid(body) or story.watching():
+		return false
+	if by is Player and body is Fighter:
+		return body.mood != Fighter.Mood.DEAD and body.hates(by)
+	return by is Fighter and body is Player and body.health > 0.0
+
+## Throws the dice for one pull of a weapon by somebody in such a fight.
+func critical(by: Node3D, id: int) -> bool:
+	if not Settings.values.get("critical_hits", true) or Arms.of(id).get("quiet", false):
+		return false
+	if not _luck_ready: # from the game's own dice, so that a test that sets those knows what comes
+		_luck_ready = true
+		luck.seed = randi()
+	return luck.randf() < (LUCK if by is Player else ENEMY_LUCK)
+
+## What a hit is worth: more when it is a critical one.
+static func harm_of(amount: float, by: Node3D, lucky: bool) -> float:
+	return amount * ((CRITICAL if by is Player else ENEMY_CRITICAL) if lucky else 1.0)
+
+## A shot or a blade lands on somebody, flying along "way". "whole" is what the
+## whole pull of the weapon is worth when this is one pellet of several: whoever
+## falls to it is shoved by all of it, with "Better weapon feel".
+func land(body: Node3D, amount: float, at: Vector3, by: Node3D, way: Vector3, whole := 0.0) -> void:
+	if not body is Fighter:
+		body.hurt(amount, at, by)
+		return
+	var lived: bool = body.mood != Fighter.Mood.DEAD
+	body.struck(amount, at, by, way)
+	if lived:
+		body.shove(way, maxf(whole, amount))
+
+## What a critical hit brings besides its harm: health for whoever fired, the
+## original's sound, a violet burst where it landed, and for the player the
+## original's line, or a jolt when it was the player who took it.
+func crown(by: Node3D, body: Node3D, at: Vector3) -> void:
+	criticals += 1
+	if is_instance_valid(by) and by.health > 0.0:
+		var full: float = by.most if by is Player else by.full
+		by.health = maxf(by.health, minf(by.health + full * CRITICAL_HEALS, full))
+	sounds.play(CRITICAL_SOUND)
+	effects.critical(at, 2.4 if mechs else 1.0, VIOLET)
+	if by is Player and by.hud:
+		var line := texts.line(CRITICAL_LINE)
+		by.hud.tell(line if line != "" else "CRITICAL HIT!", 1.6)
+		if Settings.values.get("weapon_feel", true):
+			by.hud.critical()
+	elif body is Player and body.hud:
+		body.hud.pain(0.25)
+		body.shake(0.5)
 
 ## The flash of a shot, in its weapon's own look where it has one.
 func _flash(id: int, muzzle: Vector3, by: Node3D) -> void:

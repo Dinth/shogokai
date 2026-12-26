@@ -83,6 +83,7 @@ func _run() -> void:
 	await _impacts(false)
 	await _water()
 	await _light_and_air()
+	await _far_and_misty()
 	_models()
 	_sharpness()
 	_rounding()
@@ -109,6 +110,7 @@ func _blasts(level: String, sunny: bool) -> void:
 	await _wait(3.0)
 	Settings.values.aftermath = true
 	before = _count()
+	player._dice.seed = 11 # the shaking is thrown with dice: the same ones every time, or the roll looked at below is now and then too small to count
 	Shot.go_off(stage, rocket, spot, 0.0, null, null)
 	var after := _count()
 	_expect("a blast scorches the ground", after[0] == before[0] + 1, "as a %s" % stage.effects._scorches[-1].get_class())
@@ -890,6 +892,80 @@ func _haze_level(level: String) -> void:
 	_expect("for an eye inside its shaft, under it, a lamp lights the haze much less", is_equal_approx(near[1], near[0] * LevelBuilder.CLOSE), "%.0f of %.0f, worked out in %d millionths of a second" % [near[1], near[0], near[5]])
 	_expect("and as much as ever from behind it or from afar", near[2] == near[0] and near[3] == near[0] and near[4] == 0)
 	_expect("with the switch off every lamp lights it as before", (found[false][0] as Array).all(func(e: float) -> bool: return e == 1.0) and (found[false][1] as Array).all(func(e: float) -> bool: return e == 1.0), "built in %d ms with, %d ms without" % [found[true][2], found[false][2]])
+
+## "Lamp glow", "Distance haze and mist" and "Sun beams".
+func _far_and_misty() -> void:
+	print("glow, haze, mist and beams")
+	await _load("06_ENTRANCE") # under a sun and an open sky
+	var air := builder.air
+	Settings.show_picture(air)
+	_expect("lamp glow: what is bright shines past its edges", air.glow_enabled and air.glow_blend_mode == Environment.GLOW_BLEND_MODE_ADDITIVE and is_equal_approx(air.glow_hdr_threshold, Settings.GLOW_FROM))
+	Settings.values.glow = false
+	Settings.show_picture(air)
+	_expect("and with the switch off as little as before", air.glow_blend_mode == Environment.GLOW_BLEND_MODE_SOFTLIGHT and air.glow_hdr_threshold == 1.0 and is_equal_approx(air.glow_intensity, 0.8))
+	Settings.values.glow = true
+	Settings.show_picture(air)
+	var eye := player.camera.global_position
+	_expect("the level starts under an open sky", builder.far_haze and builder.open_above(eye))
+	var began := Time.get_ticks_usec()
+	for i in 200:
+		builder.open_above(eye + Vector3(i % 20 - 10, 0.0, i / 20 - 5))
+	var took := (Time.get_ticks_usec() - began) / 200.0
+	_expect("which takes no time to find out", took < 400.0, "%.0f millionths of a second" % took)
+	var whole := 0
+	var same := 0
+	for i in 60: # the short way must say what looking at every polygon says
+		var place := eye + Vector3(i % 10 - 5, 0.0, i / 10 - 3) * 7.0
+		whole += 1
+		same += int(builder.open_above(place) == builder._under_sky(world.models[0], Vector3(place.x, place.y, -place.z) / LevelBuilder.UNIT))
+	_expect("and comes out the same as the long way", same == whole, "%d of %d places" % [same, whole])
+	await _wait(2.5)
+	_expect("there far things fade into the sky's colour", air.fog_enabled and air.fog_mode == Environment.FOG_MODE_DEPTH and is_equal_approx(air.fog_density, LevelBuilder.FAR_HAZE) and air.fog_depth_begin == LevelBuilder.HAZE_FROM and air.fog_sky_affect == 0.0, "%.2f" % air.fog_density)
+	Settings.values.haze = false
+	await _wait(0.1)
+	_expect("and not with the switch off", air.fog_density == 0.0)
+	Settings.values.haze = true
+	await _wait(0.1)
+	_expect("the level has a sun, and beams from it", builder.beams != null and builder.beams.sheet.visible and builder.beams.render_target_update_mode == SubViewport.UPDATE_ALWAYS)
+	var drawn := builder.beams.get_children().filter(func(c: Node) -> bool: return c is MeshInstance3D)
+	var skies := drawn.filter(func(c: MeshInstance3D) -> bool: return c.material_override != null and c.material_override.albedo_color == Color.WHITE)
+	_expect("their small view holds the level, the sky white and the rest black", drawn.size() >= 2 and skies.size() >= 1 and skies.size() < drawn.size(), "%d parts, %d of sky" % [drawn.size(), skies.size()])
+	var way: Vector3 = builder.beams._look.get_shader_parameter("toward")
+	_expect("and they come from where the sun stands", way.is_normalized() and way.y > 0.3 and way.dot(stage.sun_way) > 0.999)
+	Settings.values.sun_beams = false
+	await _wait(0.1)
+	_expect("with the switch off there are none, and nothing is drawn for them", not builder.beams.sheet.visible and builder.beams.render_target_update_mode == SubViewport.UPDATE_DISABLED)
+	Settings.values.sun_beams = true
+
+	await _load("15_DEPOT") # a harbour at night: no sun, one large pool
+	_expect("a level without a sun has no beams", builder.beams == null)
+	var pools := stage.media.filter(func(m: Medium) -> bool: return m.kind == "liquid")
+	_expect("mist lies over its pool", stage.mists.size() == 1 and pools.size() >= 1, "%d for %d" % [stage.mists.size(), pools.size()])
+	if stage.mists.size() == 1:
+		var mist := stage.mists[0]
+		var pool: Medium = pools[0]
+		var look := mist.material as FogMaterial
+		_expect("as wide as the pool, right on its surface", is_equal_approx(mist.size.x, pool.box.size.x) and is_equal_approx(mist.size.z, pool.box.size.z) and is_equal_approx(mist._home.y - Mist.DEEP * 0.5, pool.top()))
+		_expect("thin, pale and never a white sheet", is_equal_approx(look.density, Mist.THICK) and look.emission.get_luminance() > 0.02 and look.emission.get_luminance() <= Mist.PALE + 0.001, "%.2f" % look.emission.get_luminance())
+		var was := mist.position
+		await _wait(1.0)
+		_expect("and it drifts", mist.visible and mist.position.distance_to(was) > 0.01 and mist.position.distance_to(mist._home) <= Mist.DRIFT * 1.5)
+		Settings.values.haze = false
+		await _wait(0.1)
+		_expect("with the switch off it is gone", not mist.visible)
+		Settings.values.haze = true
+	var small := Medium.new()
+	small.box = AABB(Vector3.ZERO, Vector3(1.5, 4.0, 1.5))
+	small.kind = "liquid"
+	var none := Mist.new()
+	_expect("a pipe or a tank of water gets none", not none.over(small, stage.light))
+	none.free()
+	small.free()
+
+	await _load("24_CMC_SEC1") # a shaft one falls into without end
+	var murk := stage.mists.filter(func(m: Mist) -> bool: return m._still)
+	_expect("murk hides the bottom of a pit without a floor", murk.size() == 1 and murk[0].size.y > 5.0 and (murk[0].material as FogMaterial).emission == Color.BLACK, "%d" % murk.size())
+	_expect("indoors nothing far fades", not builder.open_above(player.camera.global_position) and builder.air.fog_density == 0.0)
 
 ## Where buildings end in mid-air above ground that is only painted on the sky.
 func _mist_levels() -> void:

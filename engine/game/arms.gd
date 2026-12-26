@@ -34,6 +34,20 @@ static var table := {
 	21: {"name": "Squeaky Toy", "file": "SqueakyToy", "mech": false, "kind": "ray", "damage": 1.0, "reach": 150.0, "ammo": 1000, "most": 1000, "color": Color.WHITE, "quiet": true, "at": Vector3(-1.7, -3.8, 2.8)},
 }
 
+## How hard a weapon kicks, 0 to 1: by what one pull of it does, against what
+## a body of its size can take. A table may give its own under "kick".
+static func kick(id: int) -> float:
+	var arm := of(id)
+	if arm.is_empty() or arm.kind == "blade" or arm.get("quiet", false):
+		return 0.0
+	if arm.has("kick"):
+		return arm.kick
+	if arm.has("beam"):
+		return 0.1
+	var does: float = arm.damage * arm.get("pellets", 1)
+	var hard := sqrt(does / (600.0 if arm.mech else 120.0))
+	return clampf(hard, 0.12, 0.55 if arm.has("drop") else 1.0) # what is lobbed is thrown, not fired
+
 static func has(id: int) -> bool:
 	return table.has(id)
 

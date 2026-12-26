@@ -111,10 +111,11 @@ func _burst(at: Vector3, struck: Node3D) -> void:
 static func go_off(stage: Stage, id: int, at: Vector3, harm: float, by: Node3D, struck: Node3D, way := Vector3.ZERO) -> void:
 	var arm := Arms.of(id)
 	var radius: float = arm.get("blast", 0.0) * LevelBuilder.UNIT
-	if struck is Fighter:
-		struck.struck(arm.damage * harm, at, by, way)
-	elif struck and struck.has_method("hurt"):
-		struck.hurt(arm.damage * harm, at, by)
+	if struck and struck.has_method("hurt"):
+		var lucky := stage.fights(by, struck) and stage.critical(by, id)
+		stage.land(struck, Stage.harm_of(arm.damage * harm, by, lucky), at, by, way)
+		if lucky:
+			stage.crown(by, struck, at)
 	stage.sounds.play(Arms.sound(id, "IMPACT"), at, 3.0)
 	if radius > 0.0:
 		stage.blast(at, radius, arm.damage * harm, by, struck)

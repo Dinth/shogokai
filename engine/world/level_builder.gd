@@ -13,6 +13,14 @@ const CLOSE := 0.08 ## how much of a shaft is left for an eye right inside it, u
 const HALO := 8.0
 const CROWD := 8.0 ## metres within which lamps count as standing side by side
 const SUN_HAZE := 10.0
+## With "Distance haze and mist" on: how much of a far thing the air under an
+## open sky hides at most, between which distances in metres, and how fast it
+## comes and goes when the viewer steps out of doors or in.
+const FAR_HAZE := 0.55
+const HAZE_FROM := 20.0
+const HAZE_TO := 260.0
+const HAZE_TURN := 0.6
+const ROOF_SQUARE := 256.0 ## level units along a square in the list of what lies overhead
 ## Matched to the original's ground brightness over 40 seconds of drifting shadow.
 const SUN_ON_FLAT_GROUND := 0.22
 ## Object classes that own a piece of level geometry.
@@ -59,6 +67,15 @@ var start := {}
 var _clock := 0.0
 var _shafts := {} ## lamps that shine one way, by the cube they stand in: [lamp, how much it lights the haze]
 var _dimmed: Array[Array] = [] ## those turned down for an eye inside their shaft
+var watcher: Node3D ## whose place counts for the air; the camera of the view when there is none
+var beams: SunBeams ## where the level has a sun
+var far_haze := false ## the level has an open sky, and haze for what lies far off under it
+var _shell: WorldFile.Model
+var _haze := 0.0 ## how much of that haze shows now, 0 to 1
+var _haze_goal := 0.0
+var _haze_wait := 0.0
+var _roofs := {} ## the polygons of the shell that lie over each square of the level
+var _ground_mist := 0.0 ## how fast the mist over a painted ground thickens downwards
 
 static func to_godot(v: Vector3) -> Vector3:
 	return Vector3(v.x, v.y, -v.z) * UNIT
@@ -69,15 +86,46 @@ static func to_basis(euler: Vector3) -> Basis:
 func _process(delta: float) -> void:
 	_clock += delta
 	materials.advance(_clock)
+	var from: Node3D = watcher if is_instance_valid(watcher) else get_viewport().get_camera_3d()
+	if from == null:
+		return
 	if not _shafts.is_empty():
-		var camera := get_viewport().get_camera_3d()
-		if camera:
-			near_shafts(camera.global_position)
+		near_shafts(from.global_position)
+	if far_haze:
+		_haze_wait -= delta
+		if _haze_wait <= 0.0:
+			_haze_wait = 0.4
+			_haze_goal = 1.0 if open_above(from.global_position) else 0.0
+		_haze = move_toward(_haze, _haze_goal, delta * HAZE_TURN)
+		air.fog_density = FAR_HAZE * _haze if Settings.values.get("haze", true) else 0.0
+	if _ground_mist > 0.0:
+		air.fog_height_density = _ground_mist if Settings.values.get("haze", true) else 0.0
+
+## True where nothing but the sky is overhead. Asked several times a second,
+## so only what covers that square of the level is looked at.
+func open_above(place: Vector3) -> bool:
+	if _roofs.is_empty():
+		for i in _shell.polygon_points.size():
+			var surface := _shell.surfaces[_shell.polygon_surface[i]]
+			if absf(_shell.planes[surface.plane].normal.y) < 0.01:
+				continue
+			var low := Vector2(INF, INF)
+			var high := -low
+			for index in _shell.polygon_points[i]:
+				var p := _shell.points[index]
+				low = low.min(Vector2(p.x, p.z))
+				high = high.max(Vector2(p.x, p.z))
+			for x in range(floori(low.x / ROOF_SQUARE), floori(high.x / ROOF_SQUARE) + 1):
+				for z in range(floori(low.y / ROOF_SQUARE), floori(high.y / ROOF_SQUARE) + 1):
+					_roofs.get_or_add(Vector2i(x, z), []).append(i)
+	var at := Vector3(place.x, place.y, -place.z) / UNIT
+	return _under_sky(_shell, at, _roofs.get(Vector2i(floori(at.x / ROOF_SQUARE), floori(at.z / ROOF_SQUARE)), []))
 
 ## The level's file name lets known mistakes in it be put right.
 func build(world: WorldFile, files: GameFiles, level: String) -> void:
 	stats.repairs = Repairs.apply(level, world.objects)
 	materials = MaterialLibrary.new(files)
+	_shell = world.models[0]
 	_light = LightSheet.new(world)
 	materials.light_sheet = _light.texture
 	var by_name := {}
@@ -441,10 +489,10 @@ static func _color(v: Vector3) -> Color:
 
 ## True when the first visible surface straight above a point is sky, or there is
 ## none. Invisible barriers are skipped: several levels have one below the sky.
-func _under_sky(shell: WorldFile.Model, at: Vector3) -> bool:
+func _under_sky(shell: WorldFile.Model, at: Vector3, among: Variant = null) -> bool:
 	var nearest := INF
 	var sky := true
-	for i in shell.polygon_points.size():
+	for i: int in (range(shell.polygon_points.size()) if among == null else among):
 		var surface := shell.surfaces[shell.polygon_surface[i]]
 		if surface.flags & WorldFile.SURFACE_INVISIBLE and not surface.flags & WorldFile.SURFACE_SKY:
 			continue
@@ -666,8 +714,20 @@ func _add_environment(world: WorldFile) -> void:
 		env.fog_sky_affect = 0.0
 		env.fog_light_color = _as_light(_ground_color).linear_to_srgb()
 		env.fog_height = ground.x * UNIT
-		env.fog_height_density = 6.0 / ((ground.x - ground.y) * UNIT)
+		_ground_mist = 6.0 / ((ground.x - ground.y) * UNIT)
+		env.fog_height_density = _ground_mist if Settings.values.get("haze", true) else 0.0
 		stats.mist = 1
+	if not env.fog_enabled and (sky_view != null or not sun.is_empty()):
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_DEPTH
+		env.fog_light_color = _as_light(haze).linear_to_srgb() if sky_view else haze
+		env.fog_sky_affect = 0.0
+		env.fog_density = 0.0 # until the viewer stands under the sky
+		env.fog_depth_curve = 0.8
+		env.fog_depth_begin = HAZE_FROM
+		env.fog_depth_end = HAZE_TO
+		env.fog_sun_scatter = 0.0
+		far_haze = true
 	env.volumetric_fog_enabled = true
 	env.volumetric_fog_density = 0.0008
 	env.volumetric_fog_albedo = haze
@@ -691,3 +751,10 @@ func _add_environment(world: WorldFile) -> void:
 		if Settings.values.get("shafts", true):
 			light.light_volumetric_fog_energy = SUN_HAZE
 		add_child(light)
+		beams = SunBeams.new()
+		add_child(beams)
+		# The sun's own colour, drawn half way to the sky's so that the light belongs to it.
+		var shine := _color(sun.get("InnerColor", Vector3(160, 160, 140)))
+		if sky_view and _sky_color.get_luminance() > 0.01:
+			shine = shine.lerp(_sky_color * (shine.get_luminance() / _sky_color.get_luminance()), 0.5)
+		beams.setup(self, to_godot(sun.toward).normalized(), Color(shine.r, shine.g, shine.b))

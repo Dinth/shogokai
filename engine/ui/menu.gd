@@ -323,13 +323,19 @@ func _graphics_page() -> void:
 	_switch("Shadows from gunfire and blasts", "flash_shadows")
 	_words("The light of a shot or a blast throws shadows: people and crates stand out dark on the floor and the wall behind them for as long as it lasts. It shows in dark rooms. Not at the lowest picture quality.", 15, EDGE)
 	_switch("Light shafts and smoke", "shafts")
-	_words("Lamps light the haze in the air: a cone under a ceiling lamp, a glow round a bulb. Smoke is a cloud that dims what lies behind it and takes the light of lamps, shots and blasts. The lamps count from the next start of a level. Not at the lowest picture quality.", 15, EDGE)
+	_words("Lamps light the haze in the air: a cone under a ceiling lamp, a faint glow round a bulb. Smoke is a cloud that dims what lies behind it and takes the light of lamps, shots and blasts. The lamps count from the next start of a level. Not at the lowest picture quality.", 15, EDGE)
 	_switch("Dust, wrecks and heat", "dust")
 	_words("Dust rises where somebody lands from a jump and under a mech's every step. A machine that is badly hit smokes and sparks, its wreck burns for a while, and the air wavers over fire and fresh blasts.", 15, EDGE)
+	_switch("Lamp glow", "glow")
+	_words("Lamps, lit windows, flames and the flash of a shot shine a little beyond their own edges.", 15, EDGE)
+	_switch("Distance haze and mist", "haze")
+	_words("Under an open sky, what lies far off fades into the colour of the sky. Mist lies over pools, and the pits one can fall into have no bottom to see. The mist not at the lowest picture quality.", 15, EDGE)
+	_switch("Sun beams", "sun_beams")
+	_words("Where the level has a sun or a moon, its light streams past roofs and through gaps when one looks towards it.", 15, EDGE)
 
 ## What the original never did in a fight. Each changes how the game plays.
 func _gameplay_page() -> void:
-	_title("GAMEPLAY CHANGES", "What the original never did in a fight.")
+	_title("GAMEPLAY CHANGES", "What the original never did in a fight, and one thing it did.")
 	_button("Back", back)
 	_begin_list()
 	_switch("Hit location", "hit_places")
@@ -338,6 +344,10 @@ func _gameplay_page() -> void:
 	_words("A blast throws the player, enemies, the dead, dropped weapons and loose rubble away from it.", 15, EDGE)
 	_switch("Enemy AI", "tactics")
 	_words("Enemies hold their fire while a friend stands in the way and step aside for a clear shot. Between bursts they duck, or run behind a wall or a crate within a short run, and come out as far as its edge to shoot again, crouched if they can.", 15, EDGE)
+	_switch("Better weapon feel", "weapon_feel")
+	_words("A shot kicks the view up a little and the weapon back, heavy weapons more, and the view settles where it was. Your own bullets leave a streak, the aim point opens while you fire, and no two shots sound quite alike. Four ticks round the aim point and a soft click tell that a shot of yours hurt somebody, red and louder when it was the last one. A body rocks back from a hit, the shot that kills shoves it along the ground, and a mech's heaviest guns throw the view back for a moment.", 15, EDGE)
+	_switch("Critical hits", "critical_hits")
+	_words("As in the original: now and then a hit of yours on an enemy strikes three times as hard, with a violet burst, and gives back a tenth of your health. Enemies can do it to you, less often and only twice as hard. How often and how hard are ShogoKai's own numbers.", 15, EDGE)
 
 func _row(text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()

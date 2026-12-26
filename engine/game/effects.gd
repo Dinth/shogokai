@@ -435,6 +435,13 @@ func sparks(at: Vector3, normal: Vector3, color: Color, size := 1.0) -> void:
 	_burst(at, normal, color, 10, 0.03 * size, 0.35, 3.0 * size, Vector3.DOWN * 6.0, 3.0, 55.0)
 	_burst(at, normal, Color(0.5, 0.48, 0.45), 4, 0.25 * size, 0.7, 0.6 * size, Vector3.UP * 0.2, 0.5, 40.0, false)
 
+## Where a critical hit lands: a star, sparks flying all round and a moment of
+## coloured light. "size" is 1 for a person.
+func critical(at: Vector3, size: float, color: Color) -> void:
+	flash(at, color, 0.3 * size)
+	_burst(at, Vector3.UP, color, 28, 0.045 * size, 0.55, 3.2 * size, Vector3.DOWN * 5.0, 4.0, 180.0)
+	_light(at, color, 2.5, 5.0 * size, 0.25)
+
 ## Where a bullet lands: a lick of flame, dust, and the hole that suits the surface.
 func bullet_hit(at: Vector3, normal: Vector3, kind: int, size: float, burns := true, on: Node3D = null) -> void:
 	show_picture("SPRITES/BULLETHOLES/IMPACTFLAME%d.SPR" % randi_range(1, 5), at + normal * 0.06, 0.28, 0.09, 1.0, Color.WHITE, true)

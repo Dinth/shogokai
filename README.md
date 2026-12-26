@@ -44,13 +44,13 @@ opens the main menu. Add `--level=06_ENTRANCE` to go straight into a level. The 
 folder is the one around `shogokai` when `--game` is left out.
 
 Controls: click to capture the mouse, WASD or arrows to move, Shift to walk slowly,
-Ctrl or C to crouch, Space to jump, F to fly, Esc for the pause
+Ctrl or C to crouch, Space to jump, Esc for the pause
 menu.
 Left mouse fires, right mouse zooms (assault and sniper rifle), 1 to 0 or the
 wheel pick a weapon; minus and equals pick a mech's eleventh and twelfth, and Q the
 weapon held before. After dying, fire starts the level again.
 Hold Tab to read the objectives, press 1 to 3 to answer a question, and Space to
-skip a scene. All but the number keys, F and Esc can
+skip a scene. All but the number keys and Esc can
 be changed in the settings. There is no "use" key: switches work by walking into them, as in the
 original. Add `--mod=<folder>` to layer
 replacement files over the original data.
@@ -72,6 +72,9 @@ people, props and pickups.
 
 `--start=<name>` begins at another start point of the level. Health and weapons go
 along when a level's exit is reached.
+
+`--fly` lets the F key let go of the ground and take it again, for looking round a
+level. Without it F does nothing.
 
 How doors, triggers and guards react was worked out by changing single values in
 scratch copies of the level data and watching the original. Own choices: how long a
@@ -105,7 +108,7 @@ are not held still for good by steady fire, shoot back when hit from far away an
 not turn on a friend for a stray shot. "Original game bugfixes" in the settings turns
 all of this off for those who want the game as it was.
 
-Eleven things the original never showed have a page of their own in the settings,
+Fourteen things the original never showed have a page of their own in the settings,
 "Graphical improvements", each with a switch. "Sharper surfaces" enlarges the game's
 small pictures with firmer edges, lays a finer grain over them close to, and sharpens
 the whole view a little. "Explosion aftermath" leaves a scorch mark, rubble and
@@ -129,13 +132,20 @@ reads that stored light with a soft curve between its dots, which rounds the ste
 in a shadow's edge a little. "Shadows from gunfire and blasts" lets the light of a
 shot or a blast throw shadows for as long as it lasts, which shows in dark rooms.
 "Light shafts and smoke" lets the lamps light the haze in the air, a cone under a
-ceiling lamp and a glow round a bulb, and makes smoke a cloud that dims what lies
+ceiling lamp and a faint glow round a bulb, and makes smoke a cloud that dims what lies
 behind it and takes the light of lamps, shots and blasts. "Dust, wrecks and heat"
 raises dust where somebody lands and under a mech's feet, lets a badly hit machine
-smoke and its wreck burn for a while, and makes the air waver over fire. The last
-three of the lights need the middle picture quality or the highest. Every picture
-these use is drawn by the program, but for the flames, which use the game's own
-picture of one where its files have it.
+smoke and its wreck burn for a while, and makes the air waver over fire. "Lamp glow"
+lets what is brightest in the view, lamps, lit windows, flames and the flash of a
+shot, shine a little beyond its own edges. "Distance haze and mist" fades what lies
+far off into the colour of the sky while the player stands under an open sky, lays a
+thin drifting mist over pools, and fills the pits one falls into without end with a
+murk that hides their floor. "Sun beams" lets the light of a level's sun or moon
+stream past roofs and through gaps when one looks towards it; people, doors and the
+weapon in hand do not stop it. Shadows from gunfire, light shafts, smoke clouds and
+mist need the middle picture quality or the highest. Every picture these use is drawn
+by the program, but for the flames, which use the game's own picture of one where
+its files have it.
 
 The settings also offer a choice of how the edges in the picture are smoothed: not at
 all, FXAA, SMAA, TAA (as before, and what the game was tuned with), MSAA two, four or
@@ -143,10 +153,10 @@ eight times, or a picture drawn half as large again and brought down to the scre
 
 A city that stands on a slab among walls of sky, as the spires of level 34 do, has
 mist round the feet of its buildings, in the colour of the ground painted on that sky;
-without it they end in mid-air.
+without it they end in mid-air. It belongs to "Distance haze and mist".
 
-Three changes to how a fight goes have a page too, "Gameplay changes", and can each be
-switched off for the game as it was. "Hit location": a shot to the head hurts twice as
+Five changes to how a fight goes have a page too, "Gameplay changes", and can each be
+switched off. "Hit location": a shot to the head hurts twice as
 much (half as much again on a machine), one to an arm or a leg less, and the body
 flinches where it was hit. "Explosion force": a blast throws the player, enemies, the
 dead, dropped weapons and loose pieces away from it, heavy machines less. "Enemy AI":
@@ -156,7 +166,31 @@ past the side of whatever stands in the way and back to cover that served before
 duck where they stand if they have a pose for it; they come out only as far as its
 edge to shoot again, crouched when they can see from down there; and they do not
 sidestep to where they lose sight of their enemy. Tanks, and whoever fights with a
-blade, fight as before.
+blade, fight as before. "Better weapon feel": a shot kicks the view up a little and the
+weapon back in the hand, a shotgun or a mech's cannon more than a machine gun, and the
+view comes back by as much as it was kicked, so the aim ends where it was; the
+player's own bullets leave a thin streak, the aim point opens while firing and is wider
+for a weapon that scatters, and each shot sounds a touch higher or lower than the last;
+four ticks round the aim point and a short click, made by the program, tell that a shot
+of the player's hurt somebody, red and a lower double click when it was the last one;
+a body rocks back from a hit and comes upright again, the shot that kills shoves it a
+little way along the ground, and a mech's two heaviest guns throw the view back for a
+moment. "Critical hits" is the one thing on that page the original had: now and then a
+hit of the player's on an enemy strikes three times as hard, with the original's own
+sound and its line "CRITICAL HIT!" and a violet burst, and gives a tenth of full health
+back. A load of shot is lucky or not as a whole. Enemies can do the same to the player,
+less often and twice as hard, never enough to kill somebody whole and armoured with one
+hit. The original's own chances and amounts are not written down in its manual, so one
+pull in twenty-five for the player and three in two hundred for an enemy are
+ShogoKai's numbers.
+
+Three of the bosses were not as their levels mean them, through ShogoKai's own
+defaults, and are put right whatever the switches say. Gabriel, who stands with his
+back to the door, sees the player come in: whoever a level gives ten times the usual
+sight sees all round. Samantha in level 05, whose health the level leaves to the game,
+is as strong as in her two mech fights and no longer falls to the first shot. And a
+full-size mech firing at the player on foot, as Samantha does in level 27, does a good
+third of what its weapon does to another mech, which leaves time to reach cover.
 
 The opening scenes were compared with films of the original: how long each lasts, its
 camera's way, who the player is and when people move. A mech takes 1.6 seconds
@@ -189,7 +223,8 @@ every wind shaft; `check_looks.gd` tries the look of every weapon;
 models, windows onto the sky, and things that ride along; `check_menu.gd` walks through
 every page of the menus, a pause, and saved progress; `check_graphics.gd` tries the
 graphical improvements with each switch on and off; `check_gameplay.gd` does the same
-for hit location, explosion force, the enemies' tactics and the new weapon keys.
+for hit location, explosion force, the enemies' tactics, the new weapon keys, weapon
+feel and critical hits, and checks what was put right for the bosses.
 
 ## Licence
 

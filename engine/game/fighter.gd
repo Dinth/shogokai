@@ -11,7 +11,10 @@ const GOOD := ["UCA", "SHOGO"]
 const STRENGTH := {"Trooper": 80.0, "Officer": 90.0, "ShockTrooper": 130.0, "EliteTrooper": 110.0, "EliteShockTrooper": 170.0,
 	"Civilian1": 40.0, "Civilian2": 40.0, "LittleKid": 30.0, "Andra5": 450.0, "Andra10": 600.0, "Tenma": 700.0, "Akuma": 700.0,
 	"Ordog": 800.0, "Enforcer": 800.0, "Predator": 900.0, "Raksha": 900.0, "Assassin": 700.0, "AVC": 700.0, "UhlanA3": 900.0,
-	"Ruin150": 500.0, "Rascal": 250.0, "HammerHead": 400.0, "Vigilance": 350.0, "Sparrowhawk": 350.0, "DropShip": 2500.0}
+	"Ruin150": 500.0, "Rascal": 250.0, "HammerHead": 400.0, "Vigilance": 350.0, "Sparrowhawk": 350.0, "DropShip": 2500.0,
+	# No level gives hers. She meets the player three times, twice in a mech and once, in 05_LZ_MINOTAUR, as herself
+	# among mechs: there she had a bystander's hundred and fell to the first shot.
+	"Samantha": 700.0}
 const REACTIONS := ["general_body", "l_shoulder", "r_shoulder", "head_back", "head_side"]
 ## Seconds after a flinch before the next one. Without it steady fire holds
 ## somebody still for good, as it did in the original. One of the Repairs.
@@ -21,6 +24,19 @@ const RECOVERY := 1.0
 const HARM := {"head": [2.0, 1.5], "arm": [0.85, 1.0], "leg": [0.7, 0.8]}
 const MARKS := 3 ## hits that show on a body at one time
 const MARK_LASTS := 4.0 ## seconds, on the living
+## Who is given this sight or more, in level units, ten times the usual, is meant to watch the whole place and
+## sees all round. Gabriel stands with his back to where the player comes in; everybody else sees what is before them.
+const WATCHFUL := 10000.0
+## What a full-size mech's weapon does to the player on foot, against what it does to another mech. Samantha in
+## 27_NEW_MCA and the Ordog in 35_COMMAND fire at somebody a tenth as strong as what their weapons are made for:
+## at full strength her second hit killed. ShogoKai's own number, like the weapons' harm.
+const GIANT_HARM := 0.35
+## With "Better weapon feel". A hit rocks the body the way the shot flew: LEAN radians and STEP of half its height
+## at the most, gone again in a third of a second. The shot that kills sends it SHOVE metres a second that way.
+const LEAN := 0.16
+const STEP := 0.12
+const LEAN_BACK := 7.0
+const SHOVE := 4.5
 
 enum Mood {IDLE, FIGHT, HUNT, PANIC, DEAD, ORDERS}
 
@@ -83,6 +99,9 @@ var _tint_goal := Color.WHITE
 var _marks: Array = [] ## hits that still show: [place, way, width, age], in its own space
 var _shadow: GroundShadow
 var _smokes := 0.0 ## seconds to the next puff of smoke from a machine that is badly hit
+var _all_round := false ## notices who is behind as well
+var _reel := Vector3.ZERO ## how far hits have rocked the body, in its own space, 1 long at most
+var _slides := false ## dead, and still carried along the ground by the shot that killed
 
 func setup(o: Dictionary, stage: Stage) -> bool:
 	_stage = stage
@@ -117,6 +136,7 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 	full = health
 	armour = maxf(o.get("ArmorPoints", 0.0), 0.0)
 	_sight = o.get("VisibleRange", 1000.0) * UNIT
+	_all_round = o.get("VisibleRange", 1000.0) >= WATCHFUL
 	_hearing = o.get("HearingRange", 500.0) * UNIT
 	drives = machine and not view.has("rr")
 	_floats = not o.get("MoveToFloor", true)
@@ -342,8 +362,46 @@ func struck(amount: float, at: Vector3, by: Node3D, way := Vector3.ZERO) -> void
 		_mark(at, way if way != Vector3.ZERO else global_position - at)
 		if not machine and randf() < 0.6:
 			_stage.effects.spatter(at, way)
+	var feel: bool = way != Vector3.ZERO and Settings.values.get("weapon_feel", true)
+	if feel:
+		_rock(way, amount)
 	hurt(amount, at, by)
 	_part = ""
+
+## A hit rocks the body the way the shot flew, harder the more of its strength
+## the shot takes. Only its look moves: where it stands and aims stays the same.
+func _rock(way: Vector3, amount: float) -> void:
+	var flat := Vector3(way.x, 0.0, way.z)
+	if flat.length() < 0.01 or _stage.story.watching():
+		return
+	var hard := clampf(sqrt(amount / maxf(full, 1.0)), 0.2, 1.0)
+	_reel = (_reel + global_basis.inverse() * flat.normalized() * hard).limit_length(1.0)
+
+## Shows how far the body is rocked, and lets it come back.
+func _sway(delta: float) -> void:
+	if _reel == Vector3.ZERO:
+		return
+	_reel = _reel.lerp(Vector3.ZERO, 1.0 - exp(-LEAN_BACK * delta))
+	if _reel.length() < 0.004:
+		_reel = Vector3.ZERO
+	var share := 0.5 if machine else 1.0 # a machine is stiff
+	view.position.x = _reel.x * STEP * half.y * share
+	view.position.z = _reel.z * STEP * half.y * share
+	view.rotation.x = _reel.z * LEAN * share
+	view.rotation.z = -_reel.x * LEAN * share
+
+## The shot that kills sends the body along the ground the way it flew, harder
+## the more of its strength the whole pull of the weapon is worth: a load of
+## shot counts as one. The heavy and the huge hardly move.
+func shove(way: Vector3, amount: float) -> void:
+	var flat := Vector3(way.x, 0.0, way.z)
+	if mood != Mood.DEAD or not Settings.values.get("weapon_feel", true):
+		return
+	if _floats or is_queued_for_deletion() or flat.length() < 0.01 or _stage.story.watching():
+		return
+	var hard := clampf(sqrt(amount / maxf(full, 1.0)), 0.3, 1.0) * (0.15 if _size > 1.0 else 0.25 if drives else 0.5 if machine else 1.0)
+	velocity = (flat.normalized() + Vector3.UP * 0.25) * SHOVE * hard
+	_slides = true
 
 ## The part of the body at a place: head, l_arm, r_arm, l_leg, r_leg, or body
 ## with the side it was hit from: body_front, body_back.
@@ -446,6 +504,8 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	_tell("Damage", by)
 	if by is Player:
 		_stage.events.send("Sanjuro", _o.get("DamagerMessage", ""))
+		if by.hud and Settings.values.get("weapon_feel", true):
+			by.hud.struck(health <= 0.0)
 	if health <= 0.0:
 		_die(at)
 		return
@@ -510,7 +570,7 @@ func _look_around() -> void:
 			if gap > minf(_sight, nearest):
 				continue
 			var ahead := (-global_basis.z).dot((other.global_position - global_position).normalized())
-			if (ahead > 0.2 or gap < _hearing * 0.3) and _stage.can_see(eye(), other.global_position):
+			if (_all_round or ahead > 0.2 or gap < _hearing * 0.3) and _stage.can_see(eye(), other.global_position):
 				nearest = gap
 				_notice(other)
 
@@ -520,11 +580,16 @@ func _physics_process(delta: float) -> void:
 		if _tactics:
 			_tactics.forget()
 		crouch(false, false)
+	_sway(delta)
 	if mood == Mood.DEAD:
 		velocity.y -= 25.0 * delta
-		if not is_on_floor() or velocity.y > 0.0: # falling, or thrown by a blast
-			velocity.x *= 0.95
-			velocity.z *= 0.95
+		var down := is_on_floor() and velocity.y <= 0.0
+		if _slides and down and Vector2(velocity.x, velocity.z).length() < 0.4: # the shove of the last shot is spent
+			_slides = false
+		if not down or _slides: # falling, thrown by a blast, or still sliding
+			var rubs := 0.88 if down else 0.95
+			velocity.x *= rubs
+			velocity.z *= rubs
 			Steps.slide(self)
 			_ground(delta)
 		return
@@ -721,7 +786,10 @@ func _shoot() -> void:
 	if wise:
 		wise.fired()
 	shots += 1
-	_stage.fire(arm, start, (target.global_position - start).normalized(), from + way * 0.4 * _size, self, 0.5, _aim)
+	var harm := 0.5
+	if _size > 1.0 and not _stage.mechs and target is Player:
+		harm *= GIANT_HARM
+	_stage.fire(arm, start, (target.global_position - start).normalized(), from + way * 0.4 * _size, self, harm, _aim)
 
 ## How far apart the middles of this body and another are when the two touch.
 func _touching(other: Node3D) -> float:

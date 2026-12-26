@@ -29,6 +29,8 @@ var _tips: Array = []
 var _lit := Color.BLACK ## the flash of a shot on the gun itself
 var _lit_for := 0.0
 var _idle := 0.0 ## when the hands next move by themselves
+var jolt := 0.0 ## how far a shot has thrown the weapon back, 1 at most
+var bloom := 0.0 ## how far firing has opened the aim point, 1 at most
 
 func setup(stage: Stage, player: CharacterBody3D, mech: bool) -> void:
 	_stage = stage
@@ -181,6 +183,14 @@ func _shoot() -> void:
 	var eye: Transform3D = _player.camera.global_transform
 	var tip := muzzle()
 	_stage.fire(held, eye.origin, -eye.basis.z, tip, _player)
+	var hard := Arms.kick(held)
+	if hard > 0.0 and Settings.values.get("weapon_feel", true):
+		jolt = minf(jolt + hard, 1.0)
+		bloom = minf(bloom + 0.25 + hard * 0.5, 1.0)
+		if _player.has_method("recoil"):
+			_player.recoil(hard) # after the shot has left: it flies where the aim was
+			if Arms.of(held).mech and hard >= Player.PUNCH_FROM:
+				_player.punch(hard)
 	if not Arms.of(held).get("quiet", false) and Arms.of(held).kind != "blade":
 		_stage.noise(eye.origin, _player)
 		_eject(eye)
@@ -223,7 +233,11 @@ func _process(delta: float) -> void:
 	var phase := Time.get_ticks_msec() * 0.009
 	var want := Vector2(sin(phase) * 0.004, -absf(cos(phase)) * 0.004) * clampf(pace / 8.0, 0.0, 1.0)
 	_sway = _sway.lerp(want, 1.0 - exp(-10.0 * delta))
-	position = Vector3(_sway.x, _sway.y, 0.0)
+	jolt *= exp(-13.0 * delta)
+	bloom *= exp(-6.0 * delta)
+	# Back towards the shoulder and the mouth of it up, on top of the motion the files give.
+	position = Vector3(_sway.x, _sway.y + jolt * 0.006, jolt * 0.035)
+	rotation.x = jolt * 0.05
 	var light := HAND_LIGHT.lerp(_stage.light.at(_player.global_position), 0.22)
 	_lit_for -= delta
 	if _lit_for > 0.0:
