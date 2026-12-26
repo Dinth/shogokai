@@ -20,5 +20,9 @@ func carry_to(place: Transform3D) -> void:
 
 func receive(message: String, from: Node3D) -> void:
 	for order in Events.orders(message):
-		if fragile and fragile.receive(order, from):
-			return
+		obey(order, from)
+
+## One order of a message.
+func obey(order: PackedStringArray, from: Node3D) -> void:
+	if fragile:
+		fragile.receive(order, from)

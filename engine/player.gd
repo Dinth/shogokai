@@ -312,8 +312,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_F: flying = not flying
 			KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
-				if arsenal:
-					arsenal.choose(arsenal.order[posmod(event.physical_keycode - KEY_1, 10)])
+				var slot := posmod(event.physical_keycode - KEY_1, 10)
+				if arsenal and slot < arsenal.order.size(): # on foot there are nine, so 0 picks nothing
+					arsenal.choose(arsenal.order[slot])
 
 ## Finds out what the player is in: water, wind, a ladder's reach, no weight.
 func _feel() -> void:

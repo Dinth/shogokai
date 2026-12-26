@@ -435,7 +435,8 @@ func blast(at: Vector3, radius: float, damage: float, by: Node3D, spared: Node3D
 			continue
 		var place: Vector3 = thing.middle() if thing.has_method("middle") else thing.global_position
 		var away := place.distance_to(at)
-		if away < radius and (thing is Breakable or can_see(at, place)):
+		# Its own body must not count as cover: the way leads to its middle.
+		if away < radius and (thing is Breakable or ray(at, place, thing, WORLD).is_empty()):
 			thing.hurt(damage * (1.0 - away / radius), at, by)
 
 func nearest_in_view(from: Vector3, way: Vector3, by: Node3D) -> Node3D:

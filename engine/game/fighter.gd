@@ -258,7 +258,8 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	var soaked := minf(armour, amount * 0.5)
 	armour -= soaked
 	health -= amount - soaked
-	if by and by != self:
+	var somebody := by != self and (by is Player or by is Fighter) # not a prop, a trigger or its own shot
+	if somebody:
 		_angry[by] = true
 	_tell("Damage", by)
 	if by is Player:
@@ -274,7 +275,7 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 		return
 	if arm == Arms.NONE and not machine:
 		_panic(by)
-	elif mood != Mood.FIGHT:
+	elif mood != Mood.FIGHT and somebody:
 		_notice(by)
 
 func _die(at: Vector3) -> void:
@@ -587,14 +588,16 @@ func obey(order: PackedStringArray, from: Node3D) -> void:
 			if _gun:
 				_gun.queue_free()
 				_gun = null
-			arm = int(order[1])
+			arm = int(order[1]) if order[1].is_valid_float() else -1
+			if arm != Arms.NONE and not Arms.has(arm): # as in setup: the usual weapon for an unknown number
+				arm = USUAL_ARMS.get(kind, Arms.NONE)
 			_stage.ready_arm(arm)
 			_hold_gun()
 		"setstate", "setsate", "state": released(null, order[1].to_lower())
 		"target":
-			target = _stage.events.find(order[1])
-			if is_instance_valid(target) and hates(target):
-				_notice(target)
+			var aim := _stage.events.find(order[1])
+			if (aim is Player or aim is Fighter) and hates(aim): # anything else would be shot at for ever
+				_notice(aim)
 		"playanimation": perform(order[1].to_lower(), false)
 		"hitpoints": health = order[1].to_float()
 

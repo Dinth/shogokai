@@ -43,11 +43,14 @@ func send(target: String, message: String, from: Node3D = null, delay := 0.0) ->
 		_queue.append([target, message, weakref(from) if from else null])
 
 func _physics_process(delta: float) -> void:
-	for i in range(_later.size() - 1, -1, -1):
-		_later[i][0] -= delta
-		if _later[i][0] <= 0.0:
-			_queue.append(_later[i].slice(1))
-			_later.remove_at(i)
+	var waiting: Array[Array] = [] # in the order they were sent, like those without a delay
+	for note in _later:
+		note[0] -= delta
+		if note[0] <= 0.0:
+			_queue.append(note.slice(1))
+		else:
+			waiting.append(note)
+	_later = waiting
 	for i in PER_STEP:
 		if _queue.is_empty():
 			break

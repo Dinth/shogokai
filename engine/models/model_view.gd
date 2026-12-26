@@ -11,6 +11,8 @@ var body := MeshInstance3D.new()
 var player := AnimationPlayer.new()
 var _mesh: ArrayMesh ## own copy, for models that change shape
 var _places: PackedVector3Array
+var _loops := false ## the motions belong to every model of the kind, so each view repeats its own
+var _speed := 1.0
 
 func setup(from: ModelLibrary.Kit, material: Material, scale_by: float) -> void:
 	kit = from
@@ -35,7 +37,7 @@ func setup(from: ModelLibrary.Kit, material: Material, scale_by: float) -> void:
 		body.mesh = _mesh
 	add_child(player)
 	player.add_animation_library("", kit.motions)
-	player.animation_finished.connect(func(motion: StringName) -> void: finished.emit(String(motion)))
+	player.animation_finished.connect(_on_end)
 	if not kit.file.animations.is_empty():
 		player.play(kit.file.animations[0].name.to_lower())
 		player.advance(0.0)
@@ -71,14 +73,22 @@ func length(motion: String) -> float:
 func play(motion: String, looping := false, blend := 0.12, speed := 1.0) -> bool:
 	if not has(motion):
 		return false
+	_loops = looping
+	_speed = speed
 	if looping:
-		kit.motions.get_animation(motion).loop_mode = Animation.LOOP_LINEAR
 		if player.current_animation == motion and player.is_playing():
 			return true
 	else:
 		player.stop(true)
 	player.play(motion, blend, speed)
 	return true
+
+## A looping motion starts again, any other is over.
+func _on_end(motion: StringName) -> void:
+	if _loops:
+		player.play(motion, 0.0, _speed)
+	else:
+		finished.emit(String(motion))
 
 ## Shows the last pose of a motion at once.
 func settle(motion: String) -> void:

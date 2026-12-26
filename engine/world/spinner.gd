@@ -22,13 +22,12 @@ func setup(object: Dictionary) -> void:
 			_up = maxf(_up, object.get(name_of + "AxisSpinUpTime", 0.0))
 			_down = maxf(_down, object.get(name_of + "AxisSpinDownTime", 0.0))
 
-func receive(message: String, from: Node3D) -> void:
-	for order in Events.orders(message):
-		match order[0]:
-			"on": _on = true
-			"off": _on = false
-			"trigger": _on = not _on
-			_: super.receive(message, from)
+func obey(order: PackedStringArray, from: Node3D) -> void:
+	match order[0]:
+		"on": _on = true
+		"off": _on = false
+		"trigger": _on = not _on
+		_: super.obey(order, from)
 
 func _physics_process(delta: float) -> void:
 	_force = move_toward(_force, 1.0 if _on else 0.0, delta / maxf(_up if _on else _down, 0.01))

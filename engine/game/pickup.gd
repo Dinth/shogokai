@@ -3,8 +3,9 @@ extends Node3D
 ## A weapon, ammunition, health or armour lying in the level.
 
 ## What each kind gives: [player value, amount]. Names carry the amounts.
-const GIVES := {"FirstAid": "health", "BodyArmor": "armour", "PowerSurge": "health", "ArmorRepair": "armour",
-	"UltraHealth": "health", "UltraPowerSurge": "health", "UltraShield": "armour", "UltraRestore": "both"}
+## The names are in lower case: a gift asked for by a message arrives that way.
+const GIVES := {"firstaid": "health", "bodyarmor": "armour", "powersurge": "health", "armorrepair": "armour",
+	"ultrahealth": "health", "ultrapowersurge": "health", "ultrashield": "armour", "ultrarestore": "both"}
 const LONG_GUN := 56.0 ## length of a gun lying in a level, measured
 
 var kind: String
@@ -45,10 +46,10 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 		title = model.replace("\\", "/").get_file().get_basename().capitalize()
 		skins = PackedStringArray([o.get("Skin", "")])
 	else:
-		var start := kind.get_slice("_", 0)
+		var start := kind.get_slice("_", 0).to_lower()
 		value = GIVES.get(start, "")
 		amount = kind.get_slice("_", 1).to_float() if kind.contains("_") else 100.0
-		if start in ["UltraPowerSurge", "UltraShield", "UltraRestore"]:
+		if start in ["ultrapowersurge", "ultrashield", "ultrarestore"]:
 			amount = 1000.0 if stage.mechs else 100.0
 		model = "MODELS/POWERUPS/%s.ABC" % kind
 		skins = PackedStringArray(["SKINS/POWERUPS/%s_A.DTX" % kind])
