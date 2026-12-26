@@ -54,6 +54,27 @@ func _player(old: Player = null) -> Player:
 				return one
 	return null
 
+func _about(menu: Menu) -> void:
+	_note("about", _press(menu, "About") and menu.page == "about", "About does not open")
+	var words := ""
+	for one: Label in menu.find_children("*", "Label", true, false):
+		if not one.is_queued_for_deletion():
+			words += one.text
+	for piece: String in ["Not affiliated", "Juan Linietsky", "FreeType", "Permission is hereby granted"]:
+		_note("about", words.contains(piece), "does not say: " + piece)
+	_key(KEY_ESCAPE)
+	_note("about", menu.page == "main", "Esc does not go back from About")
+	var stuck := Menu.new()
+	stuck.trouble = "No files here"
+	root.add_child(stuck)
+	stuck.back()
+	words = ""
+	for one: Label in stuck.find_children("*", "Label", true, false):
+		if not one.is_queued_for_deletion():
+			words += one.text
+	_note("about", stuck.page == "trouble" and words.contains("No files here"), "missing files are not explained")
+	stuck.free()
+
 func _go() -> void:
 	change_scene_to_file("res://main.tscn")
 	await _wait(10)
@@ -62,6 +83,7 @@ func _go() -> void:
 	_note("main", not _press(menu, "Continue") and not _press(menu, "Levels reached"), "offers progress before there is any")
 	_key(KEY_ESCAPE)
 	_note("main", menu.page == "main" and menu.visible, "Esc closes the main menu")
+	_about(menu)
 	await _settings(menu)
 	await _keys(menu)
 	Events.story = {"left": "OVER"}

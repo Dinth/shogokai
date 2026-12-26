@@ -12,6 +12,7 @@ const EDGE := Hud.EDGE
 var paused := false ## a pause menu over a running level, not the main menu
 var where := "" ## name of the level being played
 var page := ""
+var trouble := "" ## why nothing can be played; then only that is shown
 var _shade := ColorRect.new()
 var _column := VBoxContainer.new()
 var _scroll: ScrollContainer
@@ -126,7 +127,7 @@ func back() -> void:
 # Pages
 
 func go(name_of: String) -> void:
-	page = name_of
+	page = name_of if trouble == "" else "trouble"
 	_asked = ""
 	_scroll = null
 	for old in _column.get_children():
@@ -138,6 +139,8 @@ func go(name_of: String) -> void:
 		"settings": _settings_page()
 		"keys": _keys_page()
 		"leave": _leave_page()
+		"about": _about_page()
+		"trouble": _trouble_page()
 	_focus.call_deferred()
 
 ## Puts the keyboard on the first thing that can be chosen.
@@ -199,7 +202,38 @@ func _main_page() -> void:
 	if not reached.is_empty():
 		_button("Levels reached", go.bind("levels"))
 	_button("Settings", go.bind("settings"))
+	_button("About", go.bind("about"))
 	_button("Quit", func() -> void: get_tree().quit())
+
+func _trouble_page() -> void:
+	_title("CANNOT START")
+	_words(trouble, 22)
+	_gap(20.0)
+	_button("Quit", func() -> void: get_tree().quit(1))
+
+## Who made what. The engine's licences have to travel with the program.
+func _about_page() -> void:
+	_title("ABOUT")
+	_button("Back", back)
+	_begin_list()
+	_words("A free fan project, generated with an AI in a clean-room environment. It holds no files of the original game and needs a copy you own.", 18)
+	_words("Not affiliated with, endorsed by or supported by Warner Bros., Interplay, Monolith Productions, GOG or any other holder of rights or trademarks in the game. All names belong to their owners.", 18)
+	_gap(12.0)
+	_words("Made with Godot Engine", 24, Color.WHITE)
+	_words(Engine.get_license_text(), 14)
+	_gap(12.0)
+	_words("Parts used by Godot Engine", 24, Color.WHITE)
+	for part: Dictionary in Engine.get_copyright_info():
+		var lines := PackedStringArray([part.name])
+		for piece: Dictionary in part.parts:
+			for holder: String in piece.copyright:
+				lines.append("© " + holder)
+			lines.append("Licence: " + piece.license)
+		_words("\n".join(lines), 14)
+	var texts := Engine.get_license_info()
+	for one: String in texts:
+		_words(one, 18, Color.WHITE)
+		_words(texts[one], 14)
 
 func _pause_page() -> void:
 	_title("PAUSED", where)

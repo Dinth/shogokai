@@ -26,7 +26,7 @@ func _ready() -> void:
 	var level: String = journey.get("level", options.get("level", "06_ENTRANCE"))
 	var files := GameFiles.new()
 	if files.mount_archive(folder.path_join("SHOGO.REZ")) != OK:
-		return _stop("No game data found in: " + folder)
+		return _stop("The game files were not found. Put this program in the folder where Shogo: Mobile Armor Division is installed, next to the file SHOGO.REZ.\n\nLooked in: " + folder)
 	if options.has("mod") and files.mount_folder(options["mod"]) != OK:
 		return _stop("Could not open mod folder: " + options["mod"])
 	if home or not (journey.has("level") or options.has("level") or options.has("shots")):
@@ -244,4 +244,11 @@ func _take_shots(folder: String, world: WorldFile, player: Player, builder: Leve
 
 func _stop(message: String) -> void:
 	push_error(message)
-	get_tree().quit(1)
+	if DisplayServer.get_name() == "headless":
+		get_tree().quit(1)
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	RenderingServer.set_default_clear_color(Color(0.01, 0.02, 0.05))
+	var menu := Menu.new()
+	menu.trouble = message
+	add_child(menu)

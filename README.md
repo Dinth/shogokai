@@ -25,7 +25,18 @@ only to say which game this engine works with.
 The GOG version of the game (its readme says version 2.2, English). Other versions,
 such as the original CD, have not been tested.
 
-## Running it
+## The single-file program
+
+`ShogoKai.exe` (Windows) and `ShogoKai.x86_64` (Linux) hold everything ShogoKai needs in
+one file. Copy the one for your system into the folder where Shogo is installed, next to
+`SHOGO.REZ`, and start it. A graphics card with Vulkan is needed. On NixOS, start it with
+`steam-run ./ShogoKai.x86_64`. The Windows program has been built but not tried yet.
+
+To build both into `build/`, with Godot 4.7.2 and its export templates:
+
+    tools/build.sh <godot program> <folder with the export templates>
+
+## Running it from the source
 
     godot --path shogokai -- --game=<game folder>
 
