@@ -123,7 +123,10 @@ func _input(event: InputEvent) -> void:
 
 func back() -> void:
 	Settings.save()
-	go({"keys": "settings", "graphics": "settings", "gameplay": "settings"}.get(page, "main"))
+	if page == "fetching":
+		Enlarger.stop()
+	go({"keys": "settings", "graphics": "settings", "gameplay": "settings",
+		"enlarge": "graphics", "fetching": "graphics", "unenlarge": "graphics"}.get(page, "main"))
 
 # Pages
 
@@ -141,6 +144,9 @@ func go(name_of: String) -> void:
 		"keys": _keys_page()
 		"graphics": _graphics_page()
 		"gameplay": _gameplay_page()
+		"enlarge": _enlarge_page()
+		"fetching": _fetching_page()
+		"unenlarge": _unenlarge_page()
 		"leave": _leave_page()
 		"about": _about_page()
 		"trouble": _trouble_page()
@@ -332,6 +338,80 @@ func _graphics_page() -> void:
 	_words("Under an open sky, what lies far off fades into the colour of the sky. Mist lies over pools, and the pits one can fall into have no bottom to see. The mist not at the lowest picture quality.", 15, EDGE)
 	_switch("Sun beams", "sun_beams")
 	_words("Where the level has a sun or a moon, its light streams past roofs and through gaps when one looks towards it.", 15, EDGE)
+	_enlarged_row()
+
+## "Enlarged textures" needs a program of its own, so switching it on asks first.
+func _enlarged_row() -> void:
+	var button := Button.new()
+	button.name = "enlarged"
+	button.custom_minimum_size.x = 130.0
+	button.add_theme_font_size_override("font_size", 19)
+	button.text = "On" if Settings.values.enlarged else "Off"
+	button.pressed.connect(func() -> void:
+		if not Settings.values.enlarged and not Enlarger.installed():
+			go("enlarge")
+			return
+		Settings.put("enlarged", not Settings.values.enlarged)
+		button.text = "On" if Settings.values.enlarged else "Off")
+	_row("Enlarged textures").add_child(button)
+	_words("A neural network draws the pictures on walls, floors, people, mechs and weapons four times as large, with detail the small ones only hint at. It needs a separate program, fetched once if you agree. Every level loads longer the first time it is visited, while its pictures are enlarged; after that they are kept. Counts from the next start of a level.", 15, EDGE)
+	if Enlarger.installed():
+		_words("The program is in place, with %d enlarged pictures, in %s" % [Enlarger.kept(), Enlarger.folder()], 15, EDGE)
+		_button("Remove the program and its pictures", go.bind("unenlarge")).add_theme_font_size_override("font_size", 19)
+
+## Asks before anything is fetched, and says what it will cost.
+func _enlarge_page() -> void:
+	_title("ENLARGED TEXTURES", "This installs additional software.")
+	var pack := Enlarger.package()
+	if pack.is_empty():
+		_words("No ready-made program exists for this kind of computer (%s)." % OS.get_name(), 20)
+		_gap(14.0)
+		_button("Back", back)
+		return
+	_words("Real-ESRGAN, a free program by Xintao Wang and others, is not part of ShogoKai. It will be downloaded from its makers' page, %d MB:" % roundi(pack.bytes / 1e6), 19)
+	_words(Enlarger.ABOUT, 16, EDGE)
+	_words("It goes into this folder, with the pictures it makes (in time about 500 MB):", 19)
+	_words(Enlarger.folder(), 16, EDGE)
+	_gap(8.0)
+	_words("Loading screens will be longer. The first time a level loads, its pictures are enlarged: about a minute with a fast graphics card, several with a slow one. Later visits load almost as before.", 19, Color.WHITE)
+	_words("It needs a graphics card with Vulkan and plenty of memory. You can switch it off or remove it here at any time.", 19)
+	_gap(14.0)
+	_button("Not now", back)
+	_button("Download it and switch on", go.bind("fetching"))
+
+func _fetching_page() -> void:
+	_title("ENLARGED TEXTURES")
+	_words("Downloading...", 22)
+	var words: Label = _column.get_child(_column.get_child_count() - 1)
+	_gap(14.0)
+	_button("Stop", back)
+	_fetch(words)
+
+func _fetch(words: Label) -> void:
+	var problem: String = await Enlarger.install(self, func(got: int, all: int) -> void:
+		if is_instance_valid(words):
+			words.text = "Downloading  %.0f / %.0f MB" % [got / 1e6, all / 1e6] if all > 0 else "Trying it out...")
+	if page != "fetching" or not is_instance_valid(words): # left while it ran
+		return
+	if problem == "":
+		Settings.put("enlarged", true)
+		Settings.save()
+		go("graphics")
+		return
+	words.text = problem
+	words.add_theme_color_override("font_color", Color.WHITE)
+	for one in _column.get_children():
+		if one is Button:
+			one.text = "Back"
+
+func _unenlarge_page() -> void:
+	_title("REMOVE?", "The program and the %d pictures it made are deleted. The game's own files are not touched." % Enlarger.kept())
+	_button("Keep them", back)
+	_button("Remove", func() -> void:
+		Settings.put("enlarged", false)
+		Settings.save()
+		Enlarger.remove()
+		go("graphics"))
 
 ## What the original never did in a fight. Each changes how the game plays.
 func _gameplay_page() -> void:

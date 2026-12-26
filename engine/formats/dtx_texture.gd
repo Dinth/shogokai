@@ -55,3 +55,21 @@ static func decode_glow(data: PackedByteArray) -> Image:
 		else:
 			any = true
 	return Image.create_from_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, pixels) if any else null
+
+## Where the texture glows: white there and clear elsewhere, or null when it
+## glows nowhere.
+static func glow_places(data: PackedByteArray) -> Image:
+	if data.size() < HEADER + PALETTE or data.decode_u32(16) & GLOWS == 0:
+		return null
+	var w := data.decode_u16(8)
+	var h := data.decode_u16(10)
+	if w == 0 or h == 0 or data.size() < HEADER + PALETTE + w * h:
+		return null
+	var places := PackedInt32Array()
+	places.resize(w * h)
+	var any := false
+	for i in w * h:
+		if data[HEADER + PALETTE + i] >= FIRST_GLOWING_SLOT:
+			places[i] = -1
+			any = true
+	return Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, places.to_byte_array()) if any else null

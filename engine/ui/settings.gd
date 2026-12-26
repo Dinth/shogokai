@@ -34,6 +34,7 @@ const FIRST := {
 	"glow": true, ## lamps, lit windows, flames and flashes shine a little beyond their edges
 	"haze": true, ## far things fade into the sky's colour out of doors; mist lies over water and in pits
 	"sun_beams": true, ## the sun's light streams past whatever stands before it
+	"enlarged": false, ## the game's pictures drawn four times as large by a program the player fetches, see Enlarger
 	## What the original never did in a fight, each with its own switch.
 	"hit_places": true, ## where a shot lands decides how much it hurts and how the body gives
 	"blast_force": true, ## a blast throws whoever and whatever is near it
@@ -41,7 +42,7 @@ const FIRST := {
 	"weapon_feel": true, ## a shot kicks the view and the weapon, leaves a streak and widens the aim point; a hit and a kill show and tick; a hit rocks a body and the last one shoves it
 	"critical_hits": true, ## now and then a hit strikes far harder and gives health back, as in the original: see Stage
 }
-const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust", "glow", "haze", "sun_beams"] ## those on their own page of the menu
+const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust", "glow", "haze", "sun_beams", "enlarged"] ## those on their own page of the menu
 const GAMEPLAY: PackedStringArray = ["hit_places", "blast_force", "tactics", "weapon_feel", "critical_hits"] ## and those on theirs
 const BUSES := {"sound": "Master", "effects": "Effects", "music": "Music"}
 ## What can be put on other keys, in the order the menu lists it.

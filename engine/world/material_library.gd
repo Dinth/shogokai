@@ -29,6 +29,12 @@ var veil := Color(0, 0, 0, 0)
 var light_sheet: Texture2D
 var _grain := _noise(false)
 var _grain_normal := _noise(true)
+## "Enlarged textures", as it stood when the level began to load.
+var enlarging := Enlarger.on()
+## Textures that were drawn small for want of a large picture: path to true.
+var plain := {}
+var _drawn_as := {} ## made once for each texture: its picture, its relief and its glow
+var _just_shown := ["", null] ## the last large picture read, which is asked for twice running
 
 ## What a surface is made of, as stored in its texture: 10 stone, 20 metal,
 ## 30 wood, 40 glass, 50 energy, 60 building, 70 ground, 80 cloth, 90 plastic.
@@ -81,7 +87,7 @@ func sky_material(path: String, flags: int, effect: String, args: String, layer:
 			m.vertex_color_use_as_albedo = true # baked light, for dark silhouettes
 			m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 			if look == 0: # solid layers ignore any stored mask
-				var image := _image(path)
+				var image := _shown(path)
 				if image:
 					var flat: Image = image.duplicate()
 					flat.convert(Image.FORMAT_RGB8)
@@ -165,9 +171,8 @@ func _animate(m: Material, path: String, effect: String, args: String, in_sky: b
 		entry.fps = maxf(strip.fps, 1.0)
 		if strip.frames.size() > 1:
 			for name: String in strip.frames:
-				var image := _image(name)
-				if image:
-					entry.frames.append(_texture(image, in_sky))
+				if _image(name):
+					entry.frames.append(_picture(name, in_sky))
 	var words := args.to_lower().split(" ", false)
 	match effect.to_lower():
 		"pan":
@@ -186,19 +191,14 @@ func _sprite(path: String) -> Dictionary:
 	if d.size() < 22:
 		return strip
 	strip.fps = float(d.decode_u32(4))
-	var pos := 20
-	for i in d.decode_u32(0):
-		if pos + 2 > d.size() or pos + 2 + d.decode_u16(pos) > d.size():
-			break
-		strip.frames.append(d.slice(pos + 2, pos + 2 + d.decode_u16(pos)).get_string_from_ascii())
-		pos += 2 + d.decode_u16(pos)
+	strip.frames = pictures_of(_files, path)
 	return strip
 
 func _make(path: String, look: int, effect: String, args: String, in_sky := false) -> Material:
 	if effect.to_lower() == "rotate" and _image(path):
 		var spin := ShaderMaterial.new()
 		spin.shader = preload("res://engine/world/spin.gdshader")
-		spin.set_shader_parameter("image", _texture(_image(path), in_sky))
+		spin.set_shader_parameter("image", _picture(path, in_sky))
 		spin.set_shader_parameter("glow", 1.5 if look & WorldFile.SURFACE_BRIGHT else 0.0)
 		return spin
 	# Everything takes the baked light, moving pictures too, except what shines.
@@ -223,11 +223,11 @@ func _make(path: String, look: int, effect: String, args: String, in_sky := fals
 	if image == null:
 		m.albedo_color = Color(0.5, 0.5, 0.5)
 	else:
-		var texture := _texture(image, in_sky)
+		var texture := _picture(path, in_sky)
 		m.albedo_texture = texture
 		m.normal_enabled = true
 		m.normal_scale = 1.0
-		m.normal_texture = _relief(image)
+		m.normal_texture = _relief_of(path)
 		if look & WorldFile.SURFACE_BRIGHT:
 			m.emission_enabled = true
 			m.emission_texture = texture
@@ -266,7 +266,7 @@ func surface_material(path: String, tint: Color, glows: bool) -> Material:
 		return null
 	var m := StandardMaterial3D.new()
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	m.albedo_texture = _texture(image, false)
+	m.albedo_texture = _picture(path, false)
 	m.albedo_color = tint
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED # also seen from below
 	m.roughness = 0.2
@@ -280,9 +280,8 @@ func surface_material(path: String, tint: Color, glows: bool) -> Material:
 func _make_baked(path: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://engine/world/baked.gdshader")
-	var image := _image(path)
-	m.set_shader_parameter("image", _texture(image, false))
-	m.set_shader_parameter("relief", _relief(image))
+	m.set_shader_parameter("image", _picture(path, false))
+	m.set_shader_parameter("relief", _relief_of(path))
 	m.set_shader_parameter("grain", _grain)
 	m.set_shader_parameter("light_sheet", light_sheet)
 	m.set_shader_parameter("veil", Vector4(veil.r, veil.g, veil.b, veil.a))
@@ -328,11 +327,8 @@ func model_material(path: String) -> Material:
 		return _materials[key]
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://engine/models/model.gdshader")
-	var image := _image(path) if path != "" else null
-	if image:
-		m.set_shader_parameter("image", _texture(image, false))
-		m.set_shader_parameter("relief", _relief(image))
-		m.set_shader_parameter("glow_map", _glow(path))
+	if path != "" and _image(path):
+		_dress(m, path)
 	m.set_shader_parameter("veil", Vector4(veil.r, veil.g, veil.b, veil.a))
 	_place_in_light(m)
 	if not outdoor.is_empty():
@@ -354,13 +350,84 @@ func _place_in_light(m: ShaderMaterial) -> void:
 		m.set_shader_parameter("cloud_size", cover.get_width() * outdoor.size)
 		m.set_shader_parameter("cloud_drift", outdoor.drift)
 
-## Surface relief estimated from brightness; no new artwork is involved.
-static func _relief(image: Image) -> ImageTexture:
+func _dress(m: ShaderMaterial, path: String) -> void:
+	m.set_shader_parameter("image", _picture(path, false))
+	m.set_shader_parameter("relief", _relief_of(path))
+	m.set_shader_parameter("glow_map", _glow(path))
+
+## Gives the characters, weapons and props that were drawn small their large
+## pictures, once those are made. Done behind the loading screen.
+func refresh() -> void:
+	for path: String in plain.keys():
+		var large := Enlarger.has(_files.read(_source(path)))
+		var key := "model|" + path.replace("\\", "/").to_upper()
+		if not large:
+			continue
+		plain.erase(path)
+		_just_shown = ["", null]
+		for kind: String in ["picture|", "sky|", "relief|", "glow|"]:
+			_drawn_as.erase(kind + path.to_upper())
+		if _materials.has(key):
+			_dress(_materials[key], path)
+
+## Surface relief estimated from brightness; no new artwork is involved. An
+## enlarged picture has gentler steps from dot to dot, and is read as steeply.
+static func _relief(image: Image, steep := 1.5) -> ImageTexture:
 	var relief: Image = image.duplicate()
 	relief.convert(Image.FORMAT_RGBA8)
-	relief.bump_map_to_normal_map(1.5)
+	relief.bump_map_to_normal_map(steep)
 	relief.generate_mipmaps()
 	return ImageTexture.create_from_image(relief)
+
+## The file a texture's picture is read from: an animated one stands for its first picture.
+func _source(path: String) -> String:
+	if path.to_upper().ends_with(".SPR"):
+		var strip := _sprite(path)
+		if strip.frames.size() > 0:
+			return strip.frames[0]
+	return path
+
+## The pictures a texture name stands for: itself, or every picture of an animated one.
+static func pictures_of(files: GameFiles, path: String) -> PackedStringArray:
+	if not path.to_upper().ends_with(".SPR"):
+		return PackedStringArray([path])
+	var d := files.read(path)
+	var frames := PackedStringArray()
+	var pos := 20
+	for i in (d.decode_u32(0) if d.size() >= 22 else 0):
+		if pos + 2 > d.size() or pos + 2 + d.decode_u16(pos) > d.size():
+			break
+		frames.append(d.slice(pos + 2, pos + 2 + d.decode_u16(pos)).get_string_from_ascii())
+		pos += 2 + d.decode_u16(pos)
+	return frames
+
+## The picture as it is drawn: the large one when "Enlarged textures" keeps
+## one, else the one in the game's files. Sizes are always told by the latter.
+func _shown(path: String) -> Image:
+	var image := _image(path)
+	if image == null or not enlarging:
+		return image
+	if _just_shown[0] == path:
+		return _just_shown[1]
+	var data := _files.read(_source(path))
+	var large := Enlarger.fetch(data)
+	if large == null and Enlarger.worth(data):
+		plain[path] = true
+	_just_shown = [path, large if large else image]
+	return _just_shown[1]
+
+func _picture(path: String, in_sky: bool) -> ImageTexture:
+	var key := ("sky|" if in_sky else "picture|") + path.to_upper()
+	if not _drawn_as.has(key):
+		_drawn_as[key] = _texture(_shown(path), in_sky)
+	return _drawn_as[key]
+
+func _relief_of(path: String) -> ImageTexture:
+	var key := "relief|" + path.to_upper()
+	if not _drawn_as.has(key):
+		var image := _shown(path)
+		_drawn_as[key] = _relief(image, 1.5 * image.get_width() / _image(path).get_width())
+	return _drawn_as[key]
 
 ## A texture with mipmaps. Sky textures are stored so that the renderer reads
 ## plain screen colours, which lets the layers blend as they did in the original.
@@ -398,11 +465,16 @@ static func _noise(as_normal: bool) -> NoiseTexture2D:
 func _glow(path: String) -> ImageTexture:
 	if path.to_upper().ends_with(".SPR"):
 		return null
-	var glow := DtxTexture.decode_glow(_files.read(path))
-	if glow == null:
-		return null
-	glow.generate_mipmaps()
-	return ImageTexture.create_from_image(glow)
+	var key := "glow|" + path.to_upper()
+	if not _drawn_as.has(key):
+		var data := _files.read(path)
+		var glow := Enlarger.fetch(data, true) if enlarging else null
+		if glow == null:
+			glow = DtxTexture.decode_glow(data)
+		if glow:
+			glow.generate_mipmaps()
+		_drawn_as[key] = ImageTexture.create_from_image(glow) if glow else null
+	return _drawn_as[key]
 
 func _image(path: String) -> Image:
 	var key := path.to_upper()

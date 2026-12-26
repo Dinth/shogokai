@@ -9,6 +9,7 @@ var _marks := {}
 func _init() -> void:
 	Settings.place = OWN[0]
 	Progress.place = OWN[1]
+	Enlarger.root = ProjectSettings.globalize_path("user://test_enlarged") # nothing is installed there
 	for path: String in OWN:
 		ConfigFile.new().save(path)
 	_go.call_deferred()
@@ -114,6 +115,12 @@ func _settings(menu: Menu) -> void:
 		var found := menu.find_children(id, "Control", true, false).filter(func(c: Node) -> bool: return not c.is_queued_for_deletion())
 		if found.is_empty():
 			_note("settings", false, id + " is not on the page")
+			continue
+		if id == "enlarged": # needs a program, so it asks first and changes nothing yet
+			found[0].pressed.emit()
+			_note("settings", menu.page == "enlarge" and not Settings.values.enlarged, "enlarged textures do not ask before they fetch")
+			_note("settings", _press(menu, "Not now") and menu.page == "graphics" and not Settings.values.enlarged, "enlarged textures cannot be declined")
+			await _wait(1)
 			continue
 		var turn := Settings.turn()
 		var view := Settings.view()

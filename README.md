@@ -147,6 +147,23 @@ mist need the middle picture quality or the highest. Every picture these use is 
 by the program, but for the flames, which use the game's own picture of one where
 its files have it.
 
+"Enlarged textures" is the one improvement that starts switched off, because it needs
+a program that is not part of ShogoKai: [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN),
+free software by Xintao Wang and others. Switching it on asks first, then downloads the
+program from its makers' own release page (45 to 52 MB), checks that it is the file
+expected, and puts it in a folder `enlarged-textures` beside the game, or with your own
+files when that folder cannot be written. A neural network then draws the pictures on
+walls, floors, skies, people, mechs, weapons and props four times as large. This happens
+on the loading screen, never during play: the first visit to a level waits while its
+pictures are enlarged, about a minute on a fast graphics card for the largest levels and
+several on a slow one, and every picture is kept in the same folder, so later visits
+load almost as before. Skins first seen in the middle of a level are enlarged when the
+next level loads. All of it comes to about 500 MB over the whole game and can take
+several hundred MB of video memory in a large level. It needs a graphics card with
+Vulkan; the ready-made program for Linux is built for Ubuntu and does not run on every
+system. The same page of the settings removes the program and its pictures again. The
+enlarged pictures are made on your computer from your own game files and stay there.
+
 The settings also offer a choice of how the edges in the picture are smoothed: not at
 all, FXAA, SMAA, TAA (as before, and what the game was tuned with), MSAA two, four or
 eight times, or a picture drawn half as large again and brought down to the screen.
@@ -224,7 +241,9 @@ models, windows onto the sky, and things that ride along; `check_menu.gd` walks 
 every page of the menus, a pause, and saved progress; `check_graphics.gd` tries the
 graphical improvements with each switch on and off; `check_gameplay.gd` does the same
 for hit location, explosion force, the enemies' tactics, the new weapon keys, weapon
-feel and critical hits, and checks what was put right for the bosses.
+feel and critical hits, and checks what was put right for the bosses;
+`check_enlarged.gd` tries the enlarged textures with a stand-in for the program they
+need, so it downloads nothing.
 
 ## Licence
 

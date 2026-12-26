@@ -73,8 +73,8 @@ func _count() -> Array[int]:
 func _run() -> void:
 	Settings.values = Settings.FIRST.duplicate()
 	Settings.values.blast_force = false # what a blast shows is looked at from where the player stands
-	for id in Settings.GRAPHICS:
-		_expect("%s is a switch that starts on" % id, Settings.FIRST.get(id) == true)
+	for id in Settings.GRAPHICS: # all but the one that needs a program fetched first
+		_expect("%s is a switch that starts %s" % [id, "off" if id == "enlarged" else "on"], Settings.FIRST.get(id) == (id != "enlarged"))
 	await _blasts("06_ENTRANCE", true) # under a sun
 	await _grounded(true)
 	await _impacts(true)

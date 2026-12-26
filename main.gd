@@ -6,6 +6,7 @@ extends Node3D
 static var journey := {}
 ## Set when the player goes back to the main menu.
 static var home := false
+var _materials: MaterialLibrary ## of the level being played
 
 const BACKDROP := ["05_LZ_MINOTAUR", "camera3"] ## level and scene camera behind the main menu
 
@@ -45,12 +46,15 @@ func _ready() -> void:
 	if journey.get("kept", false):
 		Progress.keep(journey, title)
 	var curtain := await _curtain(title)
+	if Enlarger.on(): # the first visit to a level waits here for its large pictures
+		await Enlarger.fill(files, Enlarger.wanted(world, files), get_tree(), _tell.bind(curtain))
 	var builder := LevelBuilder.new()
 	builder.use_original_sky = options.get("sky", "") != "generated"
 	builder.level_fog = options.get("fog", "") == "level"
 	builder.start_name = journey.get("start", options.get("start", ""))
 	add_child(builder)
 	builder.build(world, files, level)
+	_materials = builder.materials
 	Settings.show_picture(builder.air)
 	print("%s \"%s\" ready in %d ms %s, unreadable textures: %s" % [level, title,
 		Time.get_ticks_msec() - began, builder.stats, builder.materials.missing])
@@ -78,6 +82,7 @@ func _ready() -> void:
 		await get_tree().physics_frame # walls answer rays from the first step on
 		stage.populate(world)
 		player.arm(stage, kind.begins_with("mech"))
+		await _enlarge_cast(files, curtain)
 		player.unpack(journey.get("bag", {}))
 		stage.leaving.connect(_travel.bind(player, files))
 		stage.events.send(builder.start.get("TriggerTarget", ""), builder.start.get("TriggerMessage", ""), player)
@@ -96,6 +101,31 @@ func _ready() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if options.has("shots"):
 		await _take_shots(options["shots"], world, player, builder)
+
+## Whoever and whatever the level holds shows its skin only once it is there.
+## Those without a large picture get one now, with the level held still.
+func _enlarge_cast(files: GameFiles, curtain: CanvasLayer) -> void:
+	if not _materials.enlarging or _materials.plain.is_empty():
+		return
+	var skins := PackedStringArray(_materials.plain.keys())
+	Enlarger.note(skins)
+	get_tree().paused = true
+	if await Enlarger.fill(files, skins, get_tree(), _tell.bind(curtain)) > 0:
+		_materials.refresh()
+	get_tree().paused = false
+
+## What was first drawn in the middle of play is enlarged when the next level loads.
+func _exit_tree() -> void:
+	if _materials and _materials.enlarging and not _materials.plain.is_empty():
+		Enlarger.note(PackedStringArray(_materials.plain.keys()))
+
+## Says on the loading screen how far the enlarging is.
+func _tell(done: int, all: int, curtain: CanvasLayer) -> void:
+	var words: Label = curtain.find_child("Progress", true, false) if curtain else null
+	if words:
+		words.text = "Enlarging textures  %d / %d" % [done, all]
+		if all > 60:
+			words.text += "\nOnly the first visit to a level takes this long."
 
 func _title_of(world: WorldFile, level: String) -> String:
 	var title := world.setting("WorldName").trim_prefix("\"").trim_suffix("\"")
@@ -161,6 +191,15 @@ func _curtain(title: String) -> CanvasLayer:
 	words.add_theme_font_size_override("font_size", 40)
 	words.add_theme_color_override("font_color", Hud.INK)
 	dark.add_child(words)
+	var progress := Label.new()
+	progress.name = "Progress"
+	progress.set_anchors_preset(Control.PRESET_FULL_RECT)
+	progress.offset_top = 150.0
+	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	progress.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	progress.add_theme_font_size_override("font_size", 20)
+	progress.add_theme_color_override("font_color", Hud.EDGE)
+	dark.add_child(progress)
 	add_child(layer)
 	for i in 2:
 		await get_tree().process_frame
