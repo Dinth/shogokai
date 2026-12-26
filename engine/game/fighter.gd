@@ -16,6 +16,11 @@ const REACTIONS := ["general_body", "l_shoulder", "r_shoulder", "head_back", "he
 ## Seconds after a flinch before the next one. Without it steady fire holds
 ## somebody still for good, as it did in the original. One of the Repairs.
 const RECOVERY := 1.0
+## How much more or less a shot hurts by where it lands, for people and for
+## machines on legs, when the player wants that. Vehicles are the same all over.
+const HARM := {"head": [2.0, 1.5], "arm": [0.85, 1.0], "leg": [0.7, 0.8]}
+const MARKS := 3 ## hits that show on a body at one time
+const MARK_LASTS := 4.0 ## seconds, on the living
 
 enum Mood {IDLE, FIGHT, HUNT, PANIC, DEAD, ORDERS}
 
@@ -50,6 +55,7 @@ var _yaw := 0.0
 var _think := 0.0
 var _beat := 0.0
 var _burst := 0
+var _rested := 0 ## the shots fired when it last thought about cover
 var _rounds := PackedFloat32Array()
 var _dodge := 0
 var _stagger := -RECOVERY
@@ -65,6 +71,18 @@ var calm := false ## attacks nobody unless hurt or told to, as tried in the orig
 var _o: Dictionary
 var _told := {}
 var _floats := false ## hangs where the level puts it until a fight starts
+var full := 80.0 ## health at the start
+var low := false ## crouched in a fight
+var _tactics: Tactics
+var _hull: CollisionShape3D
+var _hulls: Array = [] ## the body that can be hit, standing and crouched
+var _part := "" ## where the shot now being dealt with landed
+var _thrown := Vector3.ZERO ## speed a blast gave, on top of its own
+var _tint := Color.WHITE ## the room's light on it now, and what it is on the way to
+var _tint_goal := Color.WHITE
+var _marks: Array = [] ## hits that still show: [place, way, width, age], in its own space
+var _shadow: GroundShadow
+var _smokes := 0.0 ## seconds to the next puff of smoke from a machine that is badly hit
 
 func setup(o: Dictionary, stage: Stage) -> bool:
 	_stage = stage
@@ -96,6 +114,7 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 	health = o.get("HitPoints", -1.0)
 	if health < 0.0:
 		health = STRENGTH.get(kind, 700.0 if machine else 100.0)
+	full = health
 	armour = maxf(o.get("ArmorPoints", 0.0), 0.0)
 	_sight = o.get("VisibleRange", 1000.0) * UNIT
 	_hearing = o.get("HearingRange", 500.0) * UNIT
@@ -104,9 +123,9 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 	_aim = lerpf(0.09, 0.02, clampf(o.get("Marksmanship", 3.0) / 5.0, 0.0, 1.0))
 	collision_layer = Stage.PEOPLE
 	collision_mask = Stage.WORLD | Stage.PEOPLE | Stage.PLAYERS
-	var collider := CollisionShape3D.new()
-	collider.shape = _body_shape()
-	add_child(collider)
+	_hull = CollisionShape3D.new()
+	_hull.shape = _body_shape()
+	add_child(_hull)
 	floor_snap_length = 0.4 * half.y
 	add_to_group("people")
 	add_to_group("hurtable")
@@ -163,14 +182,15 @@ func _find_voice() -> void:
 			return
 
 ## An upright round body with sloped shoulders. With a flat top its edge would catch
-## on low beams over a ramp, as in the tunnel of 14_MARITROPA1.
-func _body_shape() -> ConvexPolygonShape3D:
+## on low beams over a ramp, as in the tunnel of 14_MARITROPA1. "tall" is its
+## share of the full height, for a body that crouches; the feet stay where they are.
+func _body_shape(tall := 1.0) -> ConvexPolygonShape3D:
 	var wide := maxf(half.x, half.z)
 	var points := PackedVector3Array()
 	for ring: Vector2 in [Vector2(1.0, -1.0), Vector2(1.0, 0.7), Vector2(0.5, 1.0)]:
 		for i in 16:
 			var way := Vector2.from_angle(i * TAU / 16.0) * wide * ring.x
-			points.append(Vector3(way.x, half.y * ring.y, way.y))
+			points.append(Vector3(way.x, half.y * ((ring.y + 1.0) * tall - 1.0), way.y))
 	var shape := ConvexPolygonShape3D.new()
 	shape.points = points
 	return shape
@@ -183,16 +203,63 @@ func settle(stage: Stage) -> void:
 	global_rotation = Vector3(0.0, _yaw, 0.0)
 	if stage.ray(global_position, global_position + Vector3.DOWN * 40.0, self, Stage.WORLD).is_empty():
 		_floats = true # a few stand where the level has no floor
-	_light_up(stage.light_at(global_position))
+	_tint = stage.light_at(global_position)
+	_tint_goal = _tint
+	_light_up(_tint)
+	var wound := Color(0.025, 0.022, 0.02, 1.0) if machine else Color(0.5, 0.02, 0.02, 0.0) # scorched and glowing, or bloody
+	for v: ModelView in _views():
+		v.body.set_instance_shader_parameter("wound", wound)
+	if Settings.values.get("grounded", true) and _shadow == null:
+		_shadow = GroundShadow.new()
+		add_child(_shadow)
+		_shadow.setup(stage, Vector2.ONE * maxf(half.x, half.z) * 3.0, true, 0.72)
+		_ground()
 
 func _light_up(color: Color) -> void:
+	for v: ModelView in _views():
+		v.set_light(color)
+
+## The body and what is fixed to it: a turret, a gun.
+func _views() -> Array:
+	var all: Array = [view]
 	for v: Node in view.find_children("*", "Node3D", true, false):
 		if v is ModelView:
-			v.set_light(color)
-	view.set_light(color)
+			all.append(v)
+	return all
+
+## Keeps the soft shadow under the feet.
+func _ground(delta := 0.0) -> void:
+	if _shadow:
+		_shadow.follow(global_position + Vector3.DOWN * half.y, global_rotation.y, half.y * 3.0, self, delta, half.y * 2.0)
 
 func eye() -> Vector3:
-	return global_position + Vector3.UP * half.y * 0.7
+	return eye_at(global_position, low)
+
+## Where the eyes are when the body stands, or crouches, at a place.
+func eye_at(place: Vector3, crouched: bool) -> Vector3:
+	return place + Vector3.UP * (half.y * 0.7 + (1.7 * (view.dims("cr").y * UNIT - half.y) if crouched else 0.0))
+
+## True for whoever has a pose to crouch in that is lower than standing.
+func can_crouch() -> bool:
+	return view.has("cr") and view.dims("cr").y < view.dims().y * 0.93
+
+## Down to make a smaller target, or up again. The body that can be hit follows.
+func crouch(on: bool, pose := true) -> void:
+	if on == low or on and not can_crouch():
+		return
+	low = on
+	if _hulls.is_empty():
+		_hulls = [_hull.shape, _body_shape(view.dims("cr").y / view.dims().y)]
+	_hull.shape = _hulls[int(on)]
+	if pose:
+		stand_ready()
+
+## The pose between shots: crouched, aiming, or simply standing.
+func stand_ready() -> void:
+	if low:
+		_act("cr", true)
+	elif not _act("sr"):
+		_act("ir1", true)
 
 func say(line: String, count: int, chance := 1.0) -> void:
 	if _voice != "" and randf() <= chance:
@@ -262,9 +329,113 @@ func _panic(from: Node3D) -> void:
 	target = from
 	_think = 0.0
 
+## A shot that lands on the body itself, flying along "way". If the player
+## wants it, where it lands decides how much it hurts and how the body gives,
+## and it leaves a mark for a while.
+func struck(amount: float, at: Vector3, by: Node3D, way := Vector3.ZERO) -> void:
+	if mood == Mood.DEAD:
+		return
+	if Settings.values.get("hit_places", true) and not drives:
+		_part = part_at(at)
+		amount *= HARM.get(_part if _part == "head" else _part.get_slice("_", 1), [1.0, 1.0])[int(machine)]
+	if Settings.values.get("impacts", true):
+		_mark(at, way if way != Vector3.ZERO else global_position - at)
+		if not machine and randf() < 0.6:
+			_stage.effects.spatter(at, way)
+	hurt(amount, at, by)
+	_part = ""
+
+## The part of the body at a place: head, l_arm, r_arm, l_leg, r_leg, or body
+## with the side it was hit from: body_front, body_back.
+func part_at(at: Vector3) -> String:
+	var up := (at.y - global_position.y + half.y) / maxf(2.0 * (half.y + _drop), 0.01)
+	var own := global_transform.affine_inverse() * at
+	var side := "l" if own.x < 0.0 else "r"
+	if up > 0.82:
+		return "head"
+	if up < 0.42:
+		return side + "_leg"
+	if up > 0.6 and absf(own.x) > maxf(half.x, half.z) * 0.45:
+		return side + "_arm"
+	return "body_front" if own.z < 0.0 else "body_back"
+
+## The motion with which the body gives way where it was hit, if it has one.
+func _flinch(at: Vector3) -> String:
+	var own := global_transform.affine_inverse() * at
+	var up := (at.y - global_position.y + half.y) / maxf(2.0 * (half.y + _drop), 0.01)
+	var wanted := "general_body"
+	match _part:
+		"head": wanted = "head_side" if absf(own.x) > absf(own.z) else "head_back" if own.z < 0.0 else "head_forward"
+		"l_arm": wanted = "l_shoulder"
+		"r_arm": wanted = "r_shoulder"
+		"l_leg": wanted = "l_foot"
+		"r_leg": wanted = "r_foot"
+		"body_front": wanted = "groin" if up < 0.5 else "general_body"
+		"body_back": wanted = "ass" if up < 0.55 else "general_body"
+	return wanted if view.has(wanted) else "general_body"
+
+## Remembers a hit so that it shows on the body: see model.gdshader.
+func _mark(at: Vector3, way: Vector3) -> void:
+	var to_own := global_transform.affine_inverse()
+	_marks.append([to_own * at, (to_own.basis * way).normalized(), (0.11 if machine else 0.065) * half.y, 0.0]) # as big as suits the body
+	if _marks.size() > MARKS:
+		_marks.pop_front()
+	_show_marks(0.0)
+
+## Lets the marks of hits fade, and tells every part of the body where they are.
+## On the dead they stay.
+func _show_marks(delta: float) -> void:
+	if _marks.is_empty():
+		return
+	for one: Array in _marks:
+		one[3] += delta
+	if _marks[0][3] > MARK_LASTS:
+		_marks.pop_front()
+	for v: ModelView in _views():
+		var to_own: Transform3D = v.body.global_transform.affine_inverse() * global_transform
+		var heat := Vector3.ZERO
+		for i in MARKS:
+			var place := Vector4.ZERO
+			var way := Vector4.ZERO
+			if i < _marks.size():
+				var at: Vector3 = to_own * _marks[i][0]
+				var along: Vector3 = (to_own.basis * _marks[i][1]).normalized()
+				place = Vector4(at.x, at.y, at.z, _marks[i][2] * to_own.basis.get_scale().x)
+				way = Vector4(along.x, along.y, along.z, 1.0 - smoothstep(MARK_LASTS * 0.6, MARK_LASTS, _marks[i][3]))
+				heat[i] = exp(-_marks[i][3] * 6.0)
+			v.body.set_instance_shader_parameter("hit_" + "abc"[i], place)
+			v.body.set_instance_shader_parameter("way_" + "abc"[i], way)
+		v.body.set_instance_shader_parameter("heat", heat)
+
+## A flash of light over the whole body, gone in a moment.
+func _flash(amount: float) -> void:
+	for v: ModelView in _views():
+		v.set_flash(amount)
+
+## A blast throws the body: "way" with a speed in metres a second. Heavy things
+## are moved less, and what hangs in its place not at all.
+func push(way: Vector3, speed: float) -> void:
+	if _floats or speed <= 0.0:
+		return
+	# Whoever plays a part in a scene, or follows orders nothing may disturb, stays on the way the level gave.
+	if _stage.story.watching() or mood == Mood.ORDERS and orders != null and not orders.gives_way:
+		return
+	speed *= 0.2 if _size > 1.0 else 0.35 if drives else 0.7 if machine else 1.0
+	var gain := way * speed
+	gain.y = maxf(gain.y, speed * 0.4) # off the ground, or the floor holds it
+	if mood == Mood.DEAD:
+		velocity = gain * 0.8
+		return
+	_thrown = (_thrown + gain).limit_length(16.0) # two blasts at once throw further than one
+	if speed > 2.5 and _stagger <= (-RECOVERY if Repairs.on() else 0.0): # no shooting while flying
+		_stagger = 0.4
+		_act("general_body")
+
 func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	if mood == Mood.DEAD:
 		return
+	if Settings.values.get("impacts", true):
+		create_tween().tween_method(_flash, 0.35, 0.0, 0.14)
 	var soaked := minf(armour, amount * 0.5)
 	armour -= soaked
 	health -= amount - soaked
@@ -279,8 +450,8 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 		_die(at)
 		return
 	say("PAIN", 3, 0.5)
-	if _stagger <= (-RECOVERY if Repairs.on() else 0.0) and randf() < 0.45:
-		if _act(REACTIONS.pick_random()):
+	if _stagger <= (-RECOVERY if Repairs.on() else 0.0) and randf() < (0.8 if _part == "head" else 0.45):
+		if _act(_flinch(at) if _part != "" else REACTIONS.pick_random()):
 			_stagger = minf(view.length(view.player.current_animation), 0.6)
 	if by == null or mood == Mood.ORDERS and not orders.gives_way:
 		return
@@ -288,6 +459,21 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 		_panic(by)
 	elif mood != Mood.FIGHT and somebody:
 		_notice(by)
+
+## A machine that is badly hit smokes and throws a spark now and then.
+func _smoulder(delta: float) -> void:
+	_smokes -= delta
+	if _smokes > 0.0 or not Settings.values.get("dust", true):
+		return
+	_smokes = randf_range(0.35, 0.7)
+	var eye := get_viewport().get_camera_3d()
+	if eye and eye.global_position.distance_to(global_position) > 60.0:
+		return
+	var at := global_position + Vector3(randf_range(-0.4, 0.4) * half.x, randf_range(0.1, 0.7) * half.y, randf_range(-0.4, 0.4) * half.z)
+	_stage.effects.smoke(at + Vector3.UP * half.y * 0.5, clampf(half.y * 0.9, 0.5, 2.0), 1.8, false, 0.36)
+	if randf() < 0.5: # and now and then a lick of flame, which shows in the dark
+		_stage.effects.sparks(at, Vector3.UP, Color(1.0, 0.7, 0.3), 1.5)
+		_stage.effects.show_picture("SPRITES/BULLETHOLES/IMPACTFLAME%d.SPR" % randi_range(1, 5), at + Vector3.UP * half.y * 0.3, clampf(half.y * 0.7, 0.35, 1.4), 0.3, 0.6, Color.WHITE, true)
 
 func _die(at: Vector3) -> void:
 	mood = Mood.DEAD
@@ -303,6 +489,7 @@ func _die(at: Vector3) -> void:
 	if machine:
 		_stage.effects.explosion(global_position, half.y * 1.6, Color(1.0, 0.6, 0.25))
 		_stage.sounds.play_any("SOUNDS/SPECIALFX/GIBS/MCA/EXPLODE_", 2, global_position, 4.0)
+		_stage.effects.fire(null if falls.is_empty() else self, global_position + Vector3.DOWN * half.y * 0.5, half.y * 0.5)
 	if falls.is_empty():
 		queue_free()
 	else:
@@ -329,13 +516,21 @@ func _look_around() -> void:
 
 func _physics_process(delta: float) -> void:
 	view.position.y = move_toward(view.position.y, _drop, delta * half.y * 3.0)
+	if mood != Mood.FIGHT and (low or _tactics != null and _tactics.busy()): # the fight is over: up, and out of hiding
+		if _tactics:
+			_tactics.forget()
+		crouch(false, false)
 	if mood == Mood.DEAD:
 		velocity.y -= 25.0 * delta
-		if not is_on_floor():
+		if not is_on_floor() or velocity.y > 0.0: # falling, or thrown by a blast
 			velocity.x *= 0.95
 			velocity.z *= 0.95
 			Steps.slide(self)
+			_ground(delta)
 		return
+	_show_marks(delta)
+	if machine and health < full * 0.35:
+		_smoulder(delta)
 	_think -= delta
 	_stagger -= delta
 	_wait -= delta
@@ -346,7 +541,7 @@ func _physics_process(delta: float) -> void:
 			if _think <= 0.0:
 				_think = randf_range(0.2, 0.35)
 				_look_around()
-			if mood == Mood.IDLE and (_floats or is_on_floor()):
+			if mood == Mood.IDLE and (_floats or is_on_floor()) and _thrown == Vector3.ZERO and _tint == _tint_goal:
 				return
 		Mood.FIGHT:
 			wish = _fight(delta)
@@ -362,10 +557,28 @@ func _physics_process(delta: float) -> void:
 	if drives and wish != Vector3.ZERO:
 		wish = _drive(wish)
 	velocity = Vector3(wish.x, velocity.y - 40.0 * delta if not is_on_floor() else -0.5, wish.z)
+	var flying := _thrown != Vector3.ZERO
+	if flying: # a blast's push comes on top and wears off, fast on the ground
+		velocity += Vector3(_thrown.x, 0.0, _thrown.z)
+		var rubs := 3.0 if _thrown.y > 0.0 or not is_on_floor() else 14.0
+		if _thrown.y > 0.0:
+			velocity.y = _thrown.y
+		_thrown = Vector3(_thrown.x, 0.0, _thrown.z).move_toward(Vector3.ZERO, rubs * delta)
+	var falling := 0.0 if is_on_floor() else velocity.y
 	if wish == Vector3.ZERO or not is_on_floor() or Steps.climb(self, delta, Player.STEP * (0.5 if _size < 1.0 else 1.0)) <= 0.0:
 		Steps.slide(self)
-	if wish != Vector3.ZERO:
-		_light_up(_stage.light_at(global_position))
+	if falling < -5.0 and is_on_floor() and not _floats: # down hard: dust
+		_stage.effects.dust(global_position + Vector3.DOWN * half.y, clampf(half.y, 0.5, 2.5))
+	if wish != Vector3.ZERO or flying:
+		_tint_goal = _stage.light_at(global_position)
+		if not Settings.values.get("grounded", true): # at once, in steps, as the room's light is stored
+			_tint = _tint_goal
+			_light_up(_tint)
+	if _tint != _tint_goal:
+		var next := _tint.lerp(_tint_goal, 1.0 - exp(-7.0 * delta))
+		_tint = next if absf(next.r - _tint_goal.r) + absf(next.g - _tint_goal.g) + absf(next.b - _tint_goal.b) > 0.004 else _tint_goal
+		_light_up(_tint)
+	_ground(delta)
 
 func _face(at: Vector3) -> void:
 	var way := at - global_position
@@ -408,6 +621,8 @@ func _fight(delta: float) -> Vector3:
 		if _stage.can_see(eye(), target.global_position):
 			_seen = target.global_position
 			_seen_ago = 0.0
+		elif _tactics and _tactics.hiding: # out of sight on purpose: the enemy is not lost
+			_seen_ago = 0.0
 		else:
 			_seen_ago += 0.16
 	if _seen_ago > 0.5:
@@ -417,6 +632,11 @@ func _fight(delta: float) -> Vector3:
 	_face(target.global_position)
 	if _stagger > 0.0:
 		return Vector3.ZERO
+	var wise := _wise()
+	if wise:
+		var going := wise.step(delta)
+		if going != Vector3.INF:
+			return going
 	var blade: bool = Arms.of(arm).get("kind", "") == "blade"
 	var close: float = Arms.of(arm).get("reach", 1200.0) * UNIT * 0.7
 	if blade: # a blade is swung from the edge of the body: a giant cannot bring its middle that near
@@ -441,20 +661,42 @@ func _fight(delta: float) -> Vector3:
 			_burst -= 1
 			_beat = 0.0
 			_rounds = tempo.times.duplicate()
-			_act("sr") if not machine or view.has("sr") else false
+			if low:
+				_act("cr", true)
+			else:
+				_act("sr") if not machine or view.has("sr") else false
 		else:
 			_burst = maxi(1, roundi(randf_range(0.5, 1.0) / tempo.length))
 			_wait = randf_range(0.6, 1.6)
 			_dodge = 0 if drives else [-1, 0, 1].pick_random() # the original's tanks stand still and fire
+			if wise and shots > _rested: # only who has fired takes cover: nobody opens a fight by hiding
+				_rested = shots
+				wise.rest()
+	if _wait > 0.0 and _rounds.is_empty() and wise and wise.stuck(): # no room to step clear of a friend: past them
+		_act("rr", true)
+		return _way_to(target.global_position, target) * _speed()
 	if _wait > 0.0 and _dodge != 0 and _rounds.is_empty():
 		var aside := global_basis.x * _dodge
-		if _open(aside):
+		# Who thinks does not step to where the enemy is out of sight.
+		if _open(aside) and (wise == null or _stage.can_see(eye() + aside * maxf(half.x * 2.0, 0.6), target.global_position)):
 			_act("rslr" if _dodge < 0 else "rsrr", true)
 			return aside * _speed() * 0.7
 		_dodge = 0
 	if view.player.current_animation in ["rr", "rslr", "rsrr"]:
-		_act("sr") if view.has("sr") else _act("ir1", true)
+		stand_ready()
 	return Vector3.ZERO
+
+## Who thinks about friends and cover in a fight: whoever shoots and has legs,
+## while the player wants enemies to.
+func _wise() -> Tactics:
+	if not Settings.values.get("tactics", true) or drives or Arms.of(arm).get("kind", "blade") == "blade":
+		if _tactics:
+			_tactics.forget()
+			crouch(false)
+		return null
+	if _tactics == null:
+		_tactics = Tactics.new(self, _stage)
+	return _tactics
 
 func _shoot() -> void:
 	if not is_instance_valid(target):
@@ -469,6 +711,15 @@ func _shoot() -> void:
 	var start := eye() - global_basis.z * half.z
 	if Arms.of(arm).get("kind", "") == "blade": # swung at the height of whoever it is meant for
 		start.y = clampf(target.global_position.y, global_position.y - half.y * 0.7, global_position.y + half.y * 0.7)
+	var wise := _wise()
+	if wise and wise.friend_between(start, target): # no shot through a friend: aside, and again from there
+		_rounds.clear()
+		_burst = maxi(_burst, 1)
+		_wait = 0.45
+		_dodge = wise.clear_side()
+		return
+	if wise:
+		wise.fired()
 	shots += 1
 	_stage.fire(arm, start, (target.global_position - start).normalized(), from + way * 0.4 * _size, self, 0.5, _aim)
 
@@ -691,12 +942,14 @@ func pass_through(on: bool) -> void:
 ## A lift takes along whoever stands on it.
 func lift_by(rise: float) -> void:
 	global_position.y += rise
+	_ground()
 
 func carry_to(place: Transform3D) -> void:
 	_floats = true
 	global_position = place.origin
 	_yaw = place.basis.get_euler().y
 	global_rotation.y = _yaw
+	_ground()
 
 func _on_cue(text: String) -> void:
 	if text.to_upper().begins_with("FOO"): # some files say FOOSTEP

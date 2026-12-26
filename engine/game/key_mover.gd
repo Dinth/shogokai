@@ -78,6 +78,8 @@ func _put(place: Transform3D) -> void:
 			continue
 		thing.global_position = place.origin
 		thing.global_rotation = place.basis.get_euler()
+		if thing is Prop:
+			thing.ground()
 		if thing is Prop and _relight <= 0: # it takes the light of the floor it passes
 			thing.view.set_light(_stage.light_at(place.origin))
 	if _relight <= 0:

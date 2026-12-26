@@ -14,6 +14,7 @@ var _age := 0.0
 var _harm := 1.0
 var _stuck := false
 var _target: Node3D
+var _smokes := 0.0 ## size of the smoke a rocket or a shell draws behind it
 
 func launch(stage: Stage, id: int, from: Vector3, way: Vector3, by: Node3D, harm: float) -> void:
 	_stage = stage
@@ -33,6 +34,7 @@ func launch(stage: Stage, id: int, from: Vector3, way: Vector3, by: Node3D, harm
 		if view:
 			view.set_flash(0.6)
 			add_child(view)
+		_smokes = 0.4 if _arm.mech else 0.12
 	var look := Looks.of(id)
 	if look.has("ball") and look.ball[0] != "":
 		var card := stage.effects.show_picture(look.ball[0], from, look.ball[1], 0.0, 1.0, look.ball[2] if look.ball.size() > 2 else Color.WHITE, true)
@@ -79,6 +81,10 @@ func _physics_process(delta: float) -> void:
 		_speed = _speed.move_toward(want * _speed.length(), _speed.length() * 2.5 * delta).normalized() * _speed.length()
 	var to := global_position + _speed * delta
 	var hit := _stage.ray(global_position, to, _owner)
+	if _stage.ripples:
+		_stage.ripples.cross(global_position, hit.position if hit else to, 1.2 if _arm.mech else 0.5)
+	if _smokes > 0.0 and visible:
+		_stage.effects.trail(global_position, hit.position if hit else to, _smokes)
 	if hit.is_empty():
 		global_position = to
 		_point()
@@ -98,18 +104,22 @@ func _physics_process(delta: float) -> void:
 	_burst(hit.position + hit.normal * 0.05, struck)
 
 func _burst(at: Vector3, struck: Node3D) -> void:
-	go_off(_stage, _id, at, _harm, _owner, struck)
+	go_off(_stage, _id, at, _harm, _owner, struck, _speed.normalized())
 	queue_free()
 
 ## What a weapon's shot does where it bursts. Hidden explosives do the same.
-static func go_off(stage: Stage, id: int, at: Vector3, harm: float, by: Node3D, struck: Node3D) -> void:
+static func go_off(stage: Stage, id: int, at: Vector3, harm: float, by: Node3D, struck: Node3D, way := Vector3.ZERO) -> void:
 	var arm := Arms.of(id)
 	var radius: float = arm.get("blast", 0.0) * LevelBuilder.UNIT
-	if struck and struck.has_method("hurt"):
+	if struck is Fighter:
+		struck.struck(arm.damage * harm, at, by, way)
+	elif struck and struck.has_method("hurt"):
 		struck.hurt(arm.damage * harm, at, by)
 	stage.sounds.play(Arms.sound(id, "IMPACT"), at, 3.0)
 	if radius > 0.0:
 		stage.blast(at, radius, arm.damage * harm, by, struck)
+		if stage.ripples:
+			stage.ripples.burst(at, radius * 0.45)
 		var look := Looks.of(id)
 		if look.is_empty():
 			stage.effects.explosion(at, radius * 0.45, arm.color, arm.get("ring", false))

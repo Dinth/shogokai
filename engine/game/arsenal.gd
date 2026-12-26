@@ -10,6 +10,7 @@ const MECH_ORDER := [10, 0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12]
 const HAND_LIGHT := Color(0.5, 0.5, 0.52)
 
 var held := -1
+var last := -1 ## the one held before, for the key that swaps back
 var owned := {} ## weapon number to rounds left
 var order: Array = FOOT_ORDER
 var view: ModelView
@@ -79,6 +80,8 @@ func _lower() -> void:
 func _raise() -> void:
 	if view:
 		view.queue_free()
+	if held >= 0 and held != _next:
+		last = held
 	held = _next
 	_next = -1
 	view = _stage.make(Arms.view_model(held), PackedStringArray([Arms.view_skin(held)]))

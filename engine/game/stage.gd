@@ -20,6 +20,7 @@ const PROPERTIES := {"name": "Name", "weaponid": "WeaponId", "state": "State", "
 const STEADY := 0.36 ## light that people and props get anywhere, measured on the hero's white belt
 const MODEL_LAMP := 0.5 ## strength of lamps for models only, measured on the docked airship
 const FROM_FLOOR := 0.25 ## and how much a bright floor adds
+const FORCE := 2.0 ## speed a blast gives at its middle: metres a second for each metre it reaches
 
 var models: ModelLibrary
 var sounds: SoundBox
@@ -36,6 +37,10 @@ var sky: SkyView
 var air: Environment
 var music: MusicPlayer
 var media: Array[Medium] = []
+var ripples: Ripples ## only where there is a liquid
+var sun_way := Vector3.ZERO ## towards the sun, where the level has one
+const LAMP_SQUARE := 6.0 ## metres along a square of ground in the list of lamps
+var _lamps := {} ## the level's lamps by the squares of ground they reach: [place, reach, strength]
 var steps := {} ## steps heard on each kind of floor
 var counts := {"wired": 0, "people": 0, "props": 0, "charges": 0, "pickups": 0, "skipped": {}}
 ## Where the player has been, newest last. Hunters follow it round corners.
@@ -58,7 +63,17 @@ func setup(files: GameFiles, builder: LevelBuilder, world: WorldFile, sound_file
 	sounds = SoundBox.new(sound_files)
 	add_child(sounds)
 	effects = Effects.new(files, _materials)
+	effects.light = light
 	add_child(effects)
+	for one: Node in builder.get_children():
+		if one is DirectionalLight3D:
+			sun_way = one.basis.z
+		elif one is OmniLight3D or one is SpotLight3D:
+			var reach: float = one.get_param(Light3D.PARAM_RANGE)
+			var lamp := [one.position, reach, one.light_energy * one.light_color.get_luminance()]
+			for x in range(floori((one.position.x - reach) / LAMP_SQUARE), floori((one.position.x + reach) / LAMP_SQUARE) + 1):
+				for z in range(floori((one.position.z - reach) / LAMP_SQUARE), floori((one.position.z + reach) / LAMP_SQUARE) + 1):
+					_lamps.get_or_add(Vector2i(x, z), []).append(lamp)
 	texts.parse(files.read("CRES.DLL"))
 	_parts = builder.parts
 	for place: Array in builder.hazards:
@@ -72,6 +87,10 @@ func setup(files: GameFiles, builder: LevelBuilder, world: WorldFile, sound_file
 		add_child(medium)
 		media.append(medium)
 		events.add(place[0].get("Name", ""), medium)
+	if media.any(func(m: Medium) -> bool: return m.kind == "liquid"):
+		ripples = Ripples.new()
+		add_child(ripples)
+		ripples.setup(self)
 	air = builder.air
 	sky = builder.sky_view
 	add_child(events)
@@ -191,6 +210,8 @@ func put(o: Dictionary, at: Vector3, turned := Basis.IDENTITY) -> Node3D:
 		thing.settle(self)
 	else:
 		thing.view.set_light(light_at(thing.global_position))
+	if thing is Prop:
+		thing.ground()
 	return thing
 
 ## Makes what a message asks for, such as "CMC_Trooper Name joe;WeaponId 14".
@@ -263,6 +284,8 @@ func footstep(at: Vector3, half: float, who: String, ignore: Node3D, volume: flo
 	_foot = not _foot
 	steps[kind] = steps.get(kind, 0) + 1
 	var name_of: String = SURFACES[clampi(kind / 10 - 1, 0, SURFACES.size() - 1)]
+	if who == "M" and name_of in ["STONE", "WOOD", "BUILDING", "TERRAIN"]: # a mech's foot raises dust
+		effects.dust(hit.position, 1.3)
 	for number: int in [2 if kind % 10 > 0 else 1, 1]:
 		var path := "SOUNDS/PLAYER/FOOTSTEPS/%s%s%d%s.WAV" % [who, name_of, number, "A" if _foot else "B"]
 		if sounds.has(path):
@@ -281,7 +304,7 @@ func surface(hit: Dictionary) -> int:
 ## white, whatever the colour of the room, and only a little brighter on a bright
 ## floor. A touch of the floor's colour is ours, so that they sit in the room.
 func light_at(place: Vector3) -> Color:
-	var floor_light := light.at(place)
+	var floor_light := light.at(place, Settings.values.get("grounded", true))
 	var level := STEADY + FROM_FLOOR * (floor_light.r + floor_light.g + floor_light.b) / 3.0
 	var sum := Color(level, level, level * 1.03).lerp(floor_light, 0.1)
 	for lamp: Dictionary in _model_lamps:
@@ -311,6 +334,36 @@ func ray(from: Vector3, to: Vector3, ignore: Node3D = null, mask := WORLD | PEOP
 
 func can_see(from: Vector3, to: Vector3) -> bool:
 	return ray(from, to, null, WORLD).is_empty()
+
+## Which way the shadow of something falls that stands at "feet" and is "tall"
+## metres high, and how long it is: away from the lamps of the level that shine
+## on it, the strong and the near ones first. Nothing straight under a lamp,
+## between two alike, or where none is in sight.
+func shadow_way(feet: Vector3, tall: float) -> Vector3:
+	var head := feet + Vector3.UP * tall * 0.7
+	var near := [] # [weight, lamp]
+	for lamp: Array in _lamps.get(Vector2i(floori(feet.x / LAMP_SQUARE), floori(feet.z / LAMP_SQUARE)), []):
+		var from: Vector3 = lamp[0]
+		var far := from.distance_to(head)
+		if far >= lamp[1] or from.y < feet.y + tall * 0.5: # what shines from below throws no shadow on the ground
+			continue
+		var weight: float = lamp[2] * (1.0 - far / lamp[1]) * (1.0 - far / lamp[1])
+		if weight > 0.05:
+			near.append([weight, lamp])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var sum := Vector3.ZERO
+	var weights := 0.0
+	for one: Array in near.slice(0, 4):
+		var from: Vector3 = one[1][0]
+		# Lamps sit in their fittings: the last half metre to them is not looked at.
+		if not can_see(head, from.move_toward(head, minf(0.5, from.distance_to(head) * 0.5))):
+			continue
+		var flat := Vector3(feet.x - from.x, 0.0, feet.z - from.z)
+		var above := from.y - feet.y - tall
+		var long := tall * 2.5 if above < 0.05 else minf(tall * flat.length() / above, tall * 2.5)
+		sum += flat.normalized() * long * one[0]
+		weights += one[0]
+	return sum / weights if weights > 0.0 else Vector3.ZERO
 
 ## Loads what a weapon needs, so the first shot does not make the game stutter.
 func ready_arm(id: int) -> void:
@@ -359,6 +412,8 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 		var to := eye + scatter(way, arm.get("spread", 0.0) + loose) * reach
 		var hit := ray(eye, to, by)
 		var end: Vector3 = hit.position if hit else to
+		if ripples and arm.kind != "blade":
+			ripples.cross(eye, end, 0.8 if arm.mech else 0.35)
 		if arm.has("beam"):
 			var start := muzzle
 			if by is Player: # it leaves below the eye, so it does not fill the view
@@ -368,7 +423,7 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 			if by is Player:
 				by.arsenal.light_up(arm.color, 2.0, 0.13)
 			if hit:
-				effects.beam_hit(hit.position, hit.normal, hit.collider is StaticBody3D and not hit.collider is Prop)
+				effects.beam_hit(hit.position, hit.normal, hit.collider is StaticBody3D and not hit.collider is Prop, hit.collider)
 				sounds.play(Arms.sound(id, "IMPACT"), hit.position)
 		elif arm.kind == "ray" and not arm.get("quiet", false) and not by is Player: # only shots of others show their path
 			effects.tracer(muzzle, end, arm.color, 0.005)
@@ -377,7 +432,12 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 		var body: Node3D = hit.collider
 		if body.has_method("hurt"):
 			struck.append(body)
-			body.hurt(arm.damage * harm, hit.position, by)
+			if body is Fighter:
+				body.struck(arm.damage * harm, hit.position, by, (end - eye).normalized())
+			else:
+				body.hurt(arm.damage * harm, hit.position, by)
+		if body is Fighter and body.machine and not arm.has("beam") and Settings.values.get("impacts", true):
+			effects.sparks(hit.position, hit.normal, Color(1.0, 0.85, 0.5), 2.2) # armour answers with a shower of them
 		if body is Fighter and not body.machine:
 			effects.blood(hit.position, hit.normal)
 			if i == 0:
@@ -385,7 +445,7 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 		elif not body is Player and not arm.has("beam"):
 			var kind := surface(hit)
 			var look := Looks.of(id)
-			effects.bullet_hit(hit.position, hit.normal, kind, 0.35 if arm.mech else 0.16, body is StaticBody3D and not body is Prop and not arm.get("quiet", false))
+			effects.bullet_hit(hit.position, hit.normal, kind, 0.35 if arm.mech else 0.16, body is StaticBody3D and not body is Prop and not arm.get("quiet", false), body)
 			if look.has("burst") and i % 2 == 0:
 				effects.show_picture(look.burst[0], effects._before(hit.position, look.burst[1]), look.burst[1], 0.8, 0.5)
 			if i == 0:
@@ -428,10 +488,12 @@ static func scatter(way: Vector3, amount: float) -> Vector3:
 	var off := sqrt(randf()) * amount
 	return (way + side * cos(turn) * off + side.cross(way) * sin(turn) * off).normalized()
 
-## Hurts everything near a blast that is not behind cover, less at the edge.
+## Hurts everything near a blast that is not behind cover, less at the edge,
+## and throws it, if the player wants blasts to have force.
 func blast(at: Vector3, radius: float, damage: float, by: Node3D, spared: Node3D) -> void:
+	var force := clampf(radius * FORCE, 4.0, 14.0) if Settings.values.get("blast_force", true) else 0.0
 	for thing: Node3D in get_tree().get_nodes_in_group("hurtable"):
-		if thing == spared or thing.is_queued_for_deletion():
+		if thing.is_queued_for_deletion() or thing == spared and force <= 0.0:
 			continue
 		if thing == by and by is Fighter and Repairs.on(): # the original's bosses blew themselves up with their own rockets
 			continue
@@ -439,7 +501,28 @@ func blast(at: Vector3, radius: float, damage: float, by: Node3D, spared: Node3D
 		var away := place.distance_to(at)
 		# Its own body must not count as cover: the way leads to its middle.
 		if away < radius and (thing is Breakable or ray(at, place, thing, WORLD).is_empty()):
-			thing.hurt(damage * (1.0 - away / radius), at, by)
+			if thing != spared: # whatever the shot struck has been hurt by it already
+				thing.hurt(damage * (1.0 - away / radius), at, by)
+			if force > 0.0 and thing.has_method("push"):
+				thing.push(_thrown_way(at, place), force * (1.0 - away / radius))
+	if force <= 0.0:
+		return
+	effects.blow(at, radius, force)
+	for group: String in ["people", "loose"]: # the dead, and what lies about
+		for thing: Node3D in get_tree().get_nodes_in_group(group):
+			if thing.is_queued_for_deletion() or thing.is_in_group("hurtable"):
+				continue
+			var away := thing.global_position.distance_to(at)
+			if away < radius and ray(at, thing.global_position, thing, WORLD).is_empty():
+				thing.push(_thrown_way(at, thing.global_position), force * (1.0 - away / radius))
+
+## The way a blast throws something: away from it and a little up, so that it
+## leaves the ground.
+static func _thrown_way(at: Vector3, place: Vector3) -> Vector3:
+	var away := place - at
+	if away.length() < 0.05:
+		away = Vector3.UP
+	return (away.normalized() + Vector3.UP * 0.5).normalized()
 
 func nearest_in_view(from: Vector3, way: Vector3, by: Node3D) -> Node3D:
 	var best: Node3D
@@ -467,6 +550,7 @@ func leave_crumb(at: Vector3) -> void:
 func drop(id: int, at: Vector3) -> void:
 	var gift := Pickup.new()
 	if gift.setup({"class": "WeaponPowerup", "WeaponType": float(id), "Ammo": maxf(Arms.of(id).ammo * 0.4, 1.0)}, self):
+		gift.dropped = true
 		add_child(gift)
 		gift.global_position = at
 		gift.settle(self)

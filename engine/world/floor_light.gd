@@ -28,8 +28,10 @@ func _init(world: WorldFile, skip: Dictionary) -> void:
 static func _flat(p: Vector3) -> Vector2:
 	return Vector2(p.x, p.z)
 
-## Takes a place in the scene and returns the baked light in screen colours.
-func at(place: Vector3) -> Color:
+## Takes a place in the scene and returns the baked light in screen colours:
+## that of the nearest dot of the light's picture, or, with "smooth", a blend of
+## the four around the place, so that what walks does not change in steps.
+func at(place: Vector3, smooth := false) -> Color:
 	var p := Vector3(place.x, place.y, -place.z) / LevelBuilder.UNIT
 	var best := -INF
 	var color := Color(0.5, 0.5, 0.5)
@@ -49,17 +51,24 @@ func at(place: Vector3) -> Color:
 		if not Geometry2D.is_point_in_polygon(_flat(p), shape):
 			continue
 		best = height
-		color = _light(m, i, Vector3(p.x, height, p.z))
+		color = _light(m, i, Vector3(p.x, height, p.z), smooth)
 	return color
 
-func _light(m: WorldFile.Model, i: int, p: Vector3) -> Color:
+func _light(m: WorldFile.Model, i: int, p: Vector3, smooth := false) -> Color:
 	var picture := m.polygon_picture[i]
 	if picture:
 		var s := m.surfaces[m.polygon_surface[i]]
 		var from := p - m.polygon_corner[i]
 		var spot := Vector2(from.dot(s.light_u), from.dot(s.light_v)) / WorldFile.LIGHT_STEP
 		var last := Vector2(picture.get_size()) - Vector2.ONE
-		return picture.get_pixelv(Vector2i(spot.round().clamp(Vector2.ZERO, last)))
+		if not smooth:
+			return picture.get_pixelv(Vector2i(spot.round().clamp(Vector2.ZERO, last)))
+		spot = spot.clamp(Vector2.ZERO, last)
+		var low := Vector2i(spot.floor())
+		var high := Vector2i((spot.floor() + Vector2.ONE).min(last))
+		var part := spot - spot.floor()
+		return picture.get_pixel(low.x, low.y).lerp(picture.get_pixel(high.x, low.y), part.x).lerp(
+				picture.get_pixel(low.x, high.y).lerp(picture.get_pixel(high.x, high.y), part.x), part.y)
 	# No picture: weigh the corner colours by distance.
 	var sum := Color(0, 0, 0)
 	var weight := 0.0

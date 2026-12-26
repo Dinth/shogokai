@@ -38,6 +38,15 @@ func _init(world: WorldFile) -> void:
 func has_picture(m: WorldFile.Model, polygon: int) -> bool:
 	return m.polygon_picture[polygon] != null
 
+## The dots of the sheet that hold a polygon's picture: the first and the last,
+## across and down. Nothing for a polygon without one.
+func patch(m: WorldFile.Model, polygon: int) -> Color:
+	var picture := m.polygon_picture[polygon]
+	if picture == null:
+		return Color(0, 0, 0, 0)
+	var at: Vector2i = _spots[m][polygon]
+	return Color(at.x, at.y, at.x + picture.get_width() - 1, at.y + picture.get_height() - 1)
+
 ## Texture position of a level point on a polygon.
 func uv(m: WorldFile.Model, polygon: int, point: Vector3) -> Vector2:
 	var picture := m.polygon_picture[polygon]

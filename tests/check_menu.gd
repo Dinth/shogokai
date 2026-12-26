@@ -103,7 +103,15 @@ func _settings(menu: Menu) -> void:
 	await _wait(2)
 	for id: String in Settings.FIRST:
 		var before: Variant = Settings.values[id]
-		var found := menu.find_children(id, "Control", true, false)
+		var home := "graphics" if id in Settings.GRAPHICS else "gameplay" if id in Settings.GAMEPLAY else "settings"
+		if menu.page != home: # the graphical improvements and the gameplay changes have pages of their own
+			menu.go("settings")
+			await _wait(1)
+			if home != "settings":
+				var door: String = {"graphics": "Graphical improvements", "gameplay": "Gameplay changes"}[home]
+				_note("pages", _press(menu, door) and menu.page == home, door + " does not open")
+				await _wait(2)
+		var found := menu.find_children(id, "Control", true, false).filter(func(c: Node) -> bool: return not c.is_queued_for_deletion())
 		if found.is_empty():
 			_note("settings", false, id + " is not on the page")
 			continue
@@ -121,6 +129,9 @@ func _settings(menu: Menu) -> void:
 		_note("settings", id != "mouse" and id != "invert" or Settings.turn() != turn, id + " has no effect")
 		_note("settings", id != "view" or Settings.view() < view, "view has no effect")
 	var chosen := Settings.values.duplicate()
+	if menu.page in ["graphics", "gameplay"]:
+		_key(KEY_ESCAPE)
+		_note("pages", menu.page == "settings", "Esc does not go back from a page of switches")
 	menu.back()
 	Settings.open()
 	_note("saved", Settings.values == chosen, "settings come back as %s" % Settings.values)
@@ -134,6 +145,19 @@ func _settings(menu: Menu) -> void:
 		Settings.show_picture(air)
 		seen[[air.sdfgi_enabled, air.ssr_enabled, air.volumetric_fog_enabled]] = true
 	_note("settings", seen.size() == Settings.QUALITY.size() and air.sdfgi_enabled, "qualities are alike")
+	# and so is each way of smoothing the edges
+	var ways := {}
+	var view := SubViewport.new()
+	root.add_child(view)
+	for way in Settings.SMOOTHING.size():
+		Settings.values.smoothing = way
+		Settings.show_smoothing(view)
+		ways[[view.use_taa, view.screen_space_aa, view.msaa_3d, view.scaling_3d_scale]] = true
+	_note("settings", ways.size() == Settings.SMOOTHING.size(), "ways of smoothing are alike")
+	Settings.values.smoothing = Settings.FIRST.smoothing
+	Settings.show_smoothing(view)
+	_note("settings", view.use_taa and view.msaa_3d == Viewport.MSAA_DISABLED and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED and view.scaling_3d_scale == 1.0, "the usual smoothing is not what it was")
+	view.free()
 
 func _keys(menu: Menu) -> void:
 	menu.go("settings")
@@ -150,7 +174,7 @@ func _keys(menu: Menu) -> void:
 	Settings.save()
 	var was := Settings.key_name("fire")
 	Settings.open()
-	_note("saved", Settings.key_name("fire") == was and _on("zoom", KEY_P), "keys are not kept")
+	_note("saved", Settings.key_name("fire") == was and _on(Settings.ACTIONS.keys()[-1], KEY_P), "keys are not kept") # the last one changed has the key
 	menu.go("keys")
 	_press(menu, "Put all back")
 	_note("keys", _on("jump", KEY_SPACE) and _on("move_forward", KEY_UP) and InputMap.action_get_events("fire")[0] is InputEventMouseButton, "keys do not go back")

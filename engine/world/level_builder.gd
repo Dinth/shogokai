@@ -4,6 +4,15 @@ extends Node3D
 
 const UNIT := 0.02 ## metres per world unit
 const MAX_SHADOWED_LIGHTS := 12
+## With "Light shafts and smoke" on: how much more of the haze a lamp that shines
+## one way lights than the level's air alone would show, a lamp that shines all
+## round, and the sun. Set by eye: a cone under a ceiling lamp, a faint glow
+## round a bulb, a little more air between far hills.
+const SHAFT := 450.0
+const CLOSE := 0.08 ## how much of a shaft is left for an eye right inside it, under the lamp
+const HALO := 8.0
+const CROWD := 8.0 ## metres within which lamps count as standing side by side
+const SUN_HAZE := 10.0
 ## Matched to the original's ground brightness over 40 seconds of drifting shadow.
 const SUN_ON_FLAT_GROUND := 0.22
 ## Object classes that own a piece of level geometry.
@@ -23,7 +32,7 @@ var media: Array[Array] = []
 var _claimed := {}
 var _parts_called := {} ## how many level parts carry each name
 var spawn_body := "foot"
-var stats := {"triangles": 0, "lights": 0, "doors": 0}
+var stats := {"triangles": 0, "lights": 0, "doors": 0, "rounded": 0}
 var materials: MaterialLibrary
 var _light: LightSheet
 var sky_view: SkyView
@@ -48,6 +57,8 @@ var parts: Array[Array] = []
 var start_name := ""
 var start := {}
 var _clock := 0.0
+var _shafts := {} ## lamps that shine one way, by the cube they stand in: [lamp, how much it lights the haze]
+var _dimmed: Array[Array] = [] ## those turned down for an eye inside their shaft
 
 static func to_godot(v: Vector3) -> Vector3:
 	return Vector3(v.x, v.y, -v.z) * UNIT
@@ -58,6 +69,10 @@ static func to_basis(euler: Vector3) -> Basis:
 func _process(delta: float) -> void:
 	_clock += delta
 	materials.advance(_clock)
+	if not _shafts.is_empty():
+		var camera := get_viewport().get_camera_3d()
+		if camera:
+			near_shafts(camera.global_position)
 
 ## The level's file name lets known mistakes in it be put right.
 func build(world: WorldFile, files: GameFiles, level: String) -> void:
@@ -148,6 +163,8 @@ func _add_model(m: WorldFile.Model, object: Dictionary) -> void:
 	# Walls that only stop the player, and zones of wind, water, current or danger.
 	# Water that shows has a surface of its own, see _add_surface.
 	var unseen: bool = not object.get("Visible", true)
+	# Pipes, columns and arches are lit as the round things they stand for, if the player wants that.
+	var rounding: Rounding = Rounding.new(m) if Settings.values.get("round", true) and not unseen else null
 	for i in m.polygon_points.size():
 		var s := m.surfaces[m.polygon_surface[i]]
 		var outline := m.polygon_points[i]
@@ -177,17 +194,25 @@ func _add_model(m: WorldFile.Model, object: Dictionary) -> void:
 		if tool == null:
 			tool = SurfaceTool.new()
 			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+			tool.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_FLOAT)
 			tool.set_material(material)
 			tools[material] = tool
 		var size := materials.texture_size(path)
 		var n := m.planes[s.plane].normal
+		var patch := _light.patch(m, i) # where its light lies, for reading it softly
+		var curved := rounding != null and rounding.curve[i] >= 0
+		if curved:
+			stats.rounded += 1
 		for j in range(2, outline.size()):
 			for k in [0, j - 1, j]:
 				var p := m.points[outline[k]]
+				if curved:
+					n = rounding.normal(i, k)
 				tool.set_normal(Vector3(n.x, n.y, -n.z))
 				tool.set_uv(Vector2(s.u_axis.dot(p - s.origin), s.v_axis.dot(p - s.origin)) / size)
-				tool.set_color(Color.WHITE if _light.has_picture(m, i) else m.polygon_tint[i][k])
+				tool.set_color(Color.WHITE if _light.has_picture(m, i) else rounding.tint(i, k) if curved else m.polygon_tint[i][k])
 				tool.set_uv2(_light.uv(m, i, p))
+				tool.set_custom(0, patch)
 				tool.add_vertex(to_godot(p))
 			stats.triangles += 1
 	var hurts: bool = object.get("Damage", 0.0) > 0.0 and object["class"] in OPEN_CLASSES
@@ -444,6 +469,7 @@ func _under_sky(shell: WorldFile.Model, at: Vector3) -> bool:
 
 func _add_lights(world: WorldFile) -> void:
 	var lamps: Array[Light3D] = []
+	var shafts: bool = Settings.values.get("shafts", true)
 	stats.open_air_lamps = 0
 	for o in world.objects:
 		var lamp: Light3D
@@ -482,24 +508,77 @@ func _add_lights(world: WorldFile) -> void:
 		var near := _moving_rooms.any(func(room: AABB) -> bool: return lamp.position.distance_to(lamp.position.clamp(room.position, room.end)) < reach * 0.7)
 		worth[lamp] = reach + (1000.0 if near else 0.0)
 	lamps.sort_custom(func(a: Light3D, b: Light3D) -> bool: return worth[a] > worth[b])
+	if shafts:
+		_light_haze(lamps)
 	for lamp in lamps.slice(0, MAX_SHADOWED_LIGHTS):
 		lamp.shadow_enabled = true
 		lamp.light_size = 0.12 # sharp at the foot of a thing, softer further away
 	stats.lights = lamps.size()
 
+## Lets the lamps light the haze of the level. It is thin, so what a lamp lights
+## of it has to count for much more than the air alone would show; and a row
+## of lamps side by side has to count as one, or a lit hall turns white.
+func _light_haze(lamps: Array[Light3D]) -> void:
+	var squares := {} # lamps by the cube of the level they stand in
+	for lamp in lamps:
+		squares.get_or_add(Vector3i((lamp.position / CROWD).floor()), []).append(lamp)
+	for lamp in lamps:
+		var reach := minf(lamp.get_param(Light3D.PARAM_RANGE), CROWD)
+		var crowd := 0.0
+		var cube := Vector3i((lamp.position / CROWD).floor())
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				for z in range(-1, 2):
+					for other: Light3D in squares.get(cube + Vector3i(x, y, z), []):
+						if (other is SpotLight3D) == (lamp is SpotLight3D):
+							var both := reach + minf(other.get_param(Light3D.PARAM_RANGE), CROWD)
+							crowd += clampf(2.0 * (1.0 - lamp.position.distance_to(other.position) / both), 0.0, 1.0)
+		lamp.light_volumetric_fog_energy = (SHAFT if lamp is SpotLight3D else HALO) / maxf(crowd, 1.0)
+		if lamp is SpotLight3D:
+			_shafts.get_or_add(cube, []).append([lamp, lamp.light_volumetric_fog_energy])
+
+## A shaft seen from inside it is a veil over everything near. So a lamp lights
+## the haze less for an eye that is within its cone and close to it, and as
+## much as ever for one that looks at the shaft from outside or from afar.
+func near_shafts(eye: Vector3) -> void:
+	for pair in _dimmed:
+		pair[0].light_volumetric_fog_energy = pair[1]
+	_dimmed.clear()
+	var cube := Vector3i((eye / CROWD).floor())
+	for x in range(-1, 2):
+		for y in range(-1, 2):
+			for z in range(-1, 2):
+				for pair: Array in _shafts.get(cube + Vector3i(x, y, z), []):
+					var lamp: SpotLight3D = pair[0]
+					var to := eye - lamp.position
+					var far := to.length()
+					var near := 1.0 - smoothstep(0.5, 1.0, far / minf(lamp.spot_range, CROWD))
+					if near <= 0.0:
+						continue
+					var off := rad_to_deg((-lamp.basis.z).angle_to(to)) if far > 0.01 else 0.0
+					var less := near * (1.0 - smoothstep(lamp.spot_angle, lamp.spot_angle + 25.0, off))
+					if less > 0.0:
+						lamp.light_volumetric_fog_energy = pair[1] * lerpf(1.0, CLOSE, less)
+						_dimmed.append(pair)
+
 ## Some cities stand on nothing: the ground far below is painted on the sky, and
 ## the buildings stop short of it. Returns the height where mist should begin to
 ## hide that and the height where they stop, or zero when the level has no such
-## place. Only a pit above a floor of sky counts.
+## place. A pit above a floor of sky counts, and so does a slab the buildings
+## stand on that ends at walls of sky, where the level lets one fall to it.
 func _painted_ground(world: WorldFile) -> Vector2:
 	var shell := world.models[0]
 	var floor_at := INF
 	var lowest := INF
+	var sky_from := INF ## where the lowest wall of sky begins
 	for i in shell.polygon_points.size():
 		var s := shell.surfaces[shell.polygon_surface[i]]
 		if s.flags & WorldFile.SURFACE_SKY:
 			if shell.planes[s.plane].normal.y > 0.9:
 				floor_at = minf(floor_at, shell.points[shell.polygon_points[i][0]].y)
+			elif absf(shell.planes[s.plane].normal.y) < 0.5:
+				for index in shell.polygon_points[i]:
+					sky_from = minf(sky_from, shell.points[index].y)
 		elif not s.flags & WorldFile.SURFACE_INVISIBLE:
 			for index in shell.polygon_points[i]:
 				lowest = minf(lowest, shell.points[index].y)
@@ -510,10 +589,14 @@ func _painted_ground(world: WorldFile) -> Vector2:
 			if m.name != o["Name"]:
 				continue
 			var bottom := INF
+			var top := -INF
 			for p in m.points:
 				bottom = minf(bottom, p.y)
+				top = maxf(top, p.y)
 			if floor_at < lowest and lowest < bottom - 500.0:
 				return Vector2(bottom, lowest)
+			if floor_at == INF and sky_from <= lowest + 64.0 and bottom <= lowest + 64.0 and top > lowest:
+				return Vector2(top + (top - lowest), lowest) # as deep again above the fall as the fall is
 	return Vector2.ZERO
 
 ## The light that shows as this screen colour after the tone curve, as in sky.gdshader.
@@ -605,4 +688,6 @@ func _add_environment(world: WorldFile) -> void:
 		light.directional_shadow_max_distance = 250.0
 		light.directional_shadow_blend_splits = true # no line where the shadow detail changes
 		light.light_angular_distance = 0.5
+		if Settings.values.get("shafts", true):
+			light.light_volumetric_fog_energy = SUN_HAZE
 		add_child(light)

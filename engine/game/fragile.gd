@@ -60,6 +60,8 @@ func destroy(by: Node3D = null) -> void:
 		_stage.sounds.play_any("SOUNDS/SPECIALFX/GIBS/GENERIC/GIB_", 6, at)
 	if _o.get("MaxNumDebris", 1.0) > 0.0:
 		_stage.effects.sparks(at, Vector3.UP, Color(0.7, 0.85, 0.95) if glass else Color(0.7, 0.6, 0.45), 5.0)
+		if Settings.values.get("impacts", true):
+			_shatter(at, glass)
 	if _o.get("CreateExplosion", false):
 		var wide := maxf(_o.get("ExplosionSize", 0.0), 150.0) * LevelBuilder.UNIT
 		_stage.effects.explosion(at, wide * 0.45, Color(1.0, 0.55, 0.2))
@@ -69,6 +71,29 @@ func destroy(by: Node3D = null) -> void:
 	if _body is CollisionObject3D:
 		_body.collision_layer = 0
 	_body.queue_free()
+
+## Throws the pieces of what broke: in its own colour, from all over the room it
+## took up, and as many as the level asks for, within reason. The original gives
+## glass two numbers, 7 and 8, and its own sound; either says shards.
+func _shatter(at: Vector3, glass: bool) -> void:
+	var place := Transform3D(_body.global_basis.orthonormalized(), at)
+	var room := Vector3.ONE * 0.3
+	var material: Material
+	if _body is Prop:
+		room = _body.room()
+		material = _body.view.body.material_override
+	else:
+		for part: Node in _body.get_children():
+			if part is MeshInstance3D and part.mesh and part.mesh.get_surface_count() > 0:
+				var box: AABB = part.mesh.get_aabb()
+				room = box.size * 0.5
+				place.origin = _body.global_transform * box.get_center()
+				material = part.mesh.surface_get_material(0)
+				break
+	glass = glass or int(_o.get("DebrisType", 0.0)) == 7 or String(_o.get("DestroySound", "")).to_lower().contains("glass")
+	var asked := int(_o.get("MaxNumDebris", -1.0))
+	var picture: Variant = material.get_shader_parameter("image") if material is ShaderMaterial else null
+	_stage.effects.debris(place, room, _stage.effects.tone(picture as Texture2D), glass, clampi(asked if asked > 0 else 8, 4, 12))
 
 ## Handles a message. True when it was meant for this.
 func receive(order: PackedStringArray, from: Node3D) -> bool:

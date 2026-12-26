@@ -3,6 +3,8 @@ extends RefCounted
 ## Turns model files into meshes, skeletons and animations, each built once.
 
 const UNIT := LevelBuilder.UNIT
+const CREASE := 60.0 ## degrees; a gentler edge is shaded round whatever the file says
+const FITS := 75.0 ## a stored normal further than this from a face says nothing about it
 
 class Kit:
 	var file: ModelFile
@@ -48,6 +50,66 @@ static func place(v: Vector3) -> Vector3:
 static func turn(q: Quaternion) -> Quaternion:
 	return q.normalized()
 
+## A normal for every corner of every triangle, worked out from the shape.
+## The files hold one normal for each point, and many do not fit: the corners of
+## a crate only say up or down, so its sides were lit as if they lay flat. Here
+## faces that meet gently share a normal and shade round, and so do faces the
+## file joins at a point with a normal that suits them all, such as the four
+## sides of an arm. Every other edge stays an edge.
+static func _normals(f: ModelFile, points: PackedVector3Array) -> PackedVector3Array:
+	var frames: Array[Basis] = [] # the pose the shape is measured in
+	for i in f.nodes.size():
+		var here := Basis.IDENTITY
+		if not f.animations.is_empty():
+			here = Basis(f.animations[0].turns[i][0])
+		frames.append(frames[f.nodes[i].parent] * here if f.nodes[i].parent >= 0 else here)
+	var places := points
+	var stored := f.normals.duplicate()
+	if not f.animations.is_empty():
+		places = f.pose(f.animations[0], 0)
+		for i in stored.size():
+			stored[i] = frames[f.point_node[i]] * stored[i]
+	var size := 0.0
+	for p in places:
+		size = maxf(size, p.length())
+	var grid := maxf(size * 0.002, 0.0001)
+	var spots := {} # points at one place count as one
+	var spot_of := PackedInt32Array()
+	for p in places:
+		var key := Vector3i((p / grid).round())
+		if not spots.has(key):
+			spots[key] = spots.size()
+		spot_of.append(spots[key])
+	var faces := PackedVector3Array()
+	var around: Array[Array] = [] # for each place: [face normal, angle there, point]
+	around.resize(spots.size())
+	for t in range(0, f.corners.size(), 3):
+		var first := places[f.corners[t]]
+		var normal := (places[f.corners[t + 2]] - first).cross(places[f.corners[t + 1]] - first)
+		faces.append(normal.normalized() if normal.length() > 1e-9 else Vector3.ZERO)
+		if faces[-1] == Vector3.ZERO:
+			continue
+		for k in 3:
+			var c := f.corners[t + k]
+			var one := (places[f.corners[t + (k + 1) % 3]] - places[c]).normalized()
+			var other := (places[f.corners[t + (k + 2) % 3]] - places[c]).normalized()
+			around[spot_of[c]].append([faces[-1], acos(clampf(one.dot(other), -1.0, 1.0)), c])
+	var gentle := cos(deg_to_rad(CREASE))
+	var fits := cos(deg_to_rad(FITS))
+	var found := PackedVector3Array()
+	for i in f.corners.size():
+		var c := f.corners[i]
+		var face := faces[i / 3]
+		var sum := Vector3.ZERO
+		if face != Vector3.ZERO:
+			var joined := stored[c].dot(face) >= fits
+			for other: Array in around[spot_of[c]]:
+				if face.dot(other[0]) >= gentle or joined and other[2] == c and stored[c].dot(other[0]) >= fits:
+					sum += other[0] * other[1]
+		var normal := sum.normalized() if sum.length() > 1e-6 else stored[c]
+		found.append(frames[f.point_node[c]].inverse() * normal if not frames.is_empty() else normal)
+	return found
+
 func _build(f: ModelFile) -> Kit:
 	var k := Kit.new()
 	k.file = f
@@ -62,11 +124,12 @@ func _build(f: ModelFile) -> Kit:
 				if soft[i] < points.size():
 					points[soft[i]] = f.animations[0].shapes[n][i]
 	var changes := f.nodes.any(func(n: ModelFile.ModelNode) -> bool: return not n.soft_vertices.is_empty()) and not f.animations.is_empty()
+	var fresh := _normals(f, points) if Settings.values.get("smooth", true) else PackedVector3Array()
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in f.corners.size():
 		var c := f.corners[i]
-		var n := f.normals[c]
+		var n := f.normals[c] if fresh.is_empty() else fresh[i]
 		tool.set_uv(f.uvs[i])
 		if changes:
 			tool.set_uv2(Vector2(c, 0.0)) # remembers which point a vertex came from

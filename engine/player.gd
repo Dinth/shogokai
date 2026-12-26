@@ -10,6 +10,8 @@ const KEYS := {
 	"move_forward": [KEY_W, KEY_UP], "move_back": [KEY_S, KEY_DOWN],
 	"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT],
 	"jump": [KEY_SPACE], "walk": [KEY_SHIFT], "crouch": [KEY_CTRL, KEY_C], "objectives": [KEY_TAB],
+	## A mech carries twelve weapons and the number keys end at ten; the original has no key for these three.
+	"last_weapon": [KEY_Q], "weapon_11": [KEY_MINUS], "weapon_12": [KEY_EQUAL],
 }
 const BUTTONS := {"fire": MOUSE_BUTTON_LEFT, "zoom": MOUSE_BUTTON_RIGHT}
 const VIEW := 73.74 ## 90 degrees wide on a 4:3 screen, wider on wide screens
@@ -73,6 +75,9 @@ var _paces := Vector2(0.35, 0.53) ## seconds between steps, running and walking
 var _fallen := 0.0
 var _gone := false ## lost in a pit
 var _hurt_quiet := 0.0
+var _shake := 0.0 ## how hard a blast is shaking the view, 1 at most
+var _dice := RandomNumberGenerator.new() ## the shaking has its own, so it never changes the luck of a fight
+var _blown := 0.0 ## seconds for which a blast's throw is still carrying the body through the air
 
 ## Hands the player health, weapons and a display.
 func arm(for_stage: Stage, mech: bool) -> void:
@@ -278,6 +283,33 @@ func _apply_stance(value: float) -> void:
 func _place_camera() -> void:
 	camera.position.y = _collider.position.y + lerpf(body.crouched_eye, body.eye, stance) * UNIT + _camera_lag
 
+## A blast nearby shakes the view for a moment.
+func shake(amount: float) -> void:
+	_shake = maxf(_shake, clampf(amount, 0.0, 1.0))
+
+## A blast throws the body: "way" with a speed in metres a second, less for a
+## mech. In the air the throw carries on; on the ground the feet stop it.
+func push(way: Vector3, speed: float) -> void:
+	if health <= 0.0 or flying or speed <= 0.0 or stage and stage.story.watching():
+		return
+	speed *= 0.6 if most >= 1000.0 else 1.0
+	var gain := way * speed
+	gain.y = maxf(gain.y, speed * 0.4) # off the ground, or the floor holds on
+	velocity += gain
+	_blown = 0.7
+
+## The view rolls about the line of sight and the picture shifts a touch, which
+## jolts the weapon in hand. The camera itself stays where it is and points
+## where it did, so the aim does not move.
+func _shudder(delta: float) -> void:
+	if _shake <= 0.0 or health <= 0.0:
+		return
+	_shake = maxf(_shake - delta * 2.4, 0.0)
+	var by := _shake * _shake
+	camera.rotation.z = _dice.randf_range(-1.0, 1.0) * 0.04 * by
+	camera.h_offset = _dice.randf_range(-1.0, 1.0) * 0.008 * by
+	camera.v_offset = _dice.randf_range(-1.0, 1.0) * 0.008 * by
+
 func _update_stance(delta: float) -> void:
 	var target := 0.0 if Input.is_action_pressed("crouch") and not swimming and not climbing else 1.0
 	var next := move_toward(stance, target, delta / 0.15)
@@ -302,6 +334,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if arsenal and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			arsenal.step(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+		else:
+			_choose_by(event)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if stage and stage.story.watching() and event.physical_keycode in [KEY_SPACE, KEY_ENTER]:
 			stage.story.skip()
@@ -309,12 +343,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		if stage and stage.story.asking() and event.physical_keycode in [KEY_1, KEY_2, KEY_3]:
 			stage.story.answer(event.physical_keycode - KEY_0)
 			return
+		if _choose_by(event):
+			return
 		match event.physical_keycode:
 			KEY_F: flying = not flying
 			KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
 				var slot := posmod(event.physical_keycode - KEY_1, 10)
 				if arsenal and slot < arsenal.order.size(): # on foot there are nine, so 0 picks nothing
 					arsenal.choose(arsenal.order[slot])
+
+## The weapon keys that are not numbers: the weapon held before, and a mech's
+## eleventh and twelfth. True when the key or button was one of them.
+func _choose_by(event: InputEvent) -> bool:
+	if arsenal == null or stage.story.watching():
+		return false
+	if event.is_action("last_weapon"):
+		arsenal.choose(arsenal.last)
+		return true
+	for slot: int in [10, 11]:
+		if event.is_action("weapon_%d" % (slot + 1)):
+			if slot < arsenal.order.size():
+				arsenal.choose(arsenal.order[slot])
+			return true
+	return false
 
 ## Finds out what the player is in: water, wind, a ladder's reach, no weight.
 func _feel() -> void:
@@ -425,6 +476,7 @@ func _physics_process(delta: float) -> void:
 	_update_stance(delta)
 	_camera_lag *= exp(-12.0 * delta)
 	_place_camera()
+	_shudder(delta)
 	if stage:
 		_run_arms(delta)
 		_let_go -= delta
@@ -460,7 +512,10 @@ func _physics_process(delta: float) -> void:
 		Steps.slide(self)
 		return
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
-	if grounded or wish != Vector3.ZERO or _push.x == 0.0 and _push.z == 0.0: # wind carries whoever hangs in it
+	_blown = 0.0 if grounded and _blown < 0.6 else _blown - delta # landed, or still in the air
+	if _blown > 0.0 and (not grounded or _blown > 0.6): # the first moment the feet are still down
+		pass # thrown: the legs have nothing to push against
+	elif grounded or wish != Vector3.ZERO or _push.x == 0.0 and _push.z == 0.0: # wind carries whoever hangs in it
 		flat = flat.move_toward(global_basis * wish * speed, body.run * UNIT * (12.0 if grounded else 3.0) * delta)
 	velocity = Vector3(flat.x, velocity.y - body.gravity * UNIT * delta, flat.z) + _push * delta
 	if grounded and Input.is_action_pressed("jump"):
@@ -471,6 +526,9 @@ func _physics_process(delta: float) -> void:
 		velocity = flat
 		return
 	var before := global_position.y
+	var falling := velocity.y
 	Steps.slide(self)
+	if not grounded and is_on_floor() and falling < -3.0 and stage: # down from a jump or a fall: dust
+		stage.effects.dust(global_position + Vector3.DOWN * half_height, 1.6 if most >= 1000.0 else 0.6)
 	if grounded and is_on_floor() and before - global_position.y > 0.12:
 		_camera_lag += before - global_position.y # glide down steps too

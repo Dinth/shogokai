@@ -123,7 +123,7 @@ func _input(event: InputEvent) -> void:
 
 func back() -> void:
 	Settings.save()
-	go({"keys": "settings"}.get(page, "main"))
+	go({"keys": "settings", "graphics": "settings", "gameplay": "settings"}.get(page, "main"))
 
 # Pages
 
@@ -139,6 +139,8 @@ func go(name_of: String) -> void:
 		"levels": _levels_page()
 		"settings": _settings_page()
 		"keys": _keys_page()
+		"graphics": _graphics_page()
+		"gameplay": _gameplay_page()
 		"leave": _leave_page()
 		"about": _about_page()
 		"trouble": _trouble_page()
@@ -279,6 +281,8 @@ func _settings_page() -> void:
 	_title("SETTINGS")
 	_button("Back", back)
 	_button("Keys and buttons", go.bind("keys"))
+	_button("Graphical improvements", go.bind("graphics"))
+	_button("Gameplay changes", go.bind("gameplay"))
 	_begin_list()
 	_slider("All sound", "sound", 0, 100, 5, "%d %%")
 	_slider("Effects and voices", "effects", 0, 100, 5, "%d %%")
@@ -288,10 +292,52 @@ func _settings_page() -> void:
 	_slider("Width of view", "view", 70, 110, 1, "%d°")
 	_slider("Brightness", "bright", 70, 150, 5, "%d %%")
 	_pick("Picture quality", "quality", Settings.QUALITY)
+	_pick("Smoothing of edges (antialiasing)", "smoothing", Settings.SMOOTHING)
+	_words("TAA is steady and soft, and can smear behind what moves fast. FXAA and SMAA are quick and smear nothing, SMAA the sharper. MSAA smooths the outlines of things alone and leaves the rest as it is. The 1.5x picture is the finest and by far the costliest.", 15, EDGE)
 	_switch("Full screen", "fullscreen")
 	_switch("Wait for the screen (no tearing)", "vsync")
 	_switch("Original game bugfixes", "bugfixes")
 	_words("Puts right what went wrong in the original: broken lifts and switches, lamps without their glow, enemies held still by steady fire or blown up by their own rockets. In a level's own parts it counts from the next start of the level.", 15, EDGE)
+
+## What the original never showed. Each can be switched off for the plain picture.
+func _graphics_page() -> void:
+	_title("GRAPHICAL IMPROVEMENTS")
+	_button("Back", back)
+	_begin_list()
+	_switch("Sharper surfaces", "sharp")
+	_words("Walls, floors and weapons stay firm close to: their small pictures are enlarged with harder edges, a finer grain lies over them, and the whole view is sharpened a little.", 15, EDGE)
+	_switch("Explosion aftermath", "aftermath")
+	_words("A blast scorches the ground, throws rubble, leaves smoke hanging and shakes the view of anyone near. Rockets draw a trail of smoke.", 15, EDGE)
+	_switch("Water splashes", "splashes")
+	_words("Water throws up spray and rings where someone steps in or a shot strikes it.", 15, EDGE)
+	_switch("Truer model shading", "smooth")
+	_words("Light falls on crates, wreckage, trees and pickups as their shapes ask, flat sides flat and round ones round; the game's files shade many of them wrongly. People, mechs and weapons in hand are round already and hardly change. Counts from the next start of a level.", 15, EDGE)
+	_switch("Light and shadow on characters", "grounded")
+	_words("People, mechs and things take the light of the room they stand in smoothly, without jumping from patch to patch, and have a soft shadow under them where no lamp or sun gives one; it reaches away from the lamps near them. The shadows count from the next start of a level.", 15, EDGE)
+	_switch("Hits and breakage", "impacts")
+	_words("A body that is hit lights up for an instant and keeps the mark for a moment; mechs throw more sparks, people leave blood on the wall behind them. Bullet marks show in levels without a sun, where they can hardly be seen. Crates, glass and whatever else breaks falls to pieces.", 15, EDGE)
+	_switch("Rounded level geometry", "round")
+	_words("Pipes, columns, arches and domes of the levels are lit as the round things they stand for, not as the flat sides they are built from. Counts from the next start of a level.", 15, EDGE)
+	_switch("Softer baked shadows", "soft_light")
+	_words("The light stored in the levels is read with a soft curve between its dots, so the edge of a shadow runs less in steps. A small change.", 15, EDGE)
+	_switch("Shadows from gunfire and blasts", "flash_shadows")
+	_words("The light of a shot or a blast throws shadows: people and crates stand out dark on the floor and the wall behind them for as long as it lasts. It shows in dark rooms. Not at the lowest picture quality.", 15, EDGE)
+	_switch("Light shafts and smoke", "shafts")
+	_words("Lamps light the haze in the air: a cone under a ceiling lamp, a glow round a bulb. Smoke is a cloud that dims what lies behind it and takes the light of lamps, shots and blasts. The lamps count from the next start of a level. Not at the lowest picture quality.", 15, EDGE)
+	_switch("Dust, wrecks and heat", "dust")
+	_words("Dust rises where somebody lands from a jump and under a mech's every step. A machine that is badly hit smokes and sparks, its wreck burns for a while, and the air wavers over fire and fresh blasts.", 15, EDGE)
+
+## What the original never did in a fight. Each changes how the game plays.
+func _gameplay_page() -> void:
+	_title("GAMEPLAY CHANGES", "What the original never did in a fight.")
+	_button("Back", back)
+	_begin_list()
+	_switch("Hit location", "hit_places")
+	_words("A shot to the head hurts twice as much and one to an arm or a leg less, and the body gives way where it was hit. Mechs take half as much again to the head. A blast hurts as before.", 15, EDGE)
+	_switch("Explosion force", "blast_force")
+	_words("A blast throws the player, enemies, the dead, dropped weapons and loose rubble away from it.", 15, EDGE)
+	_switch("Enemy AI", "tactics")
+	_words("Enemies hold their fire while a friend stands in the way and step aside for a clear shot. Between bursts they duck, or run behind a wall or a crate within a short run, and come out as far as its edge to shoot again, crouched if they can.", 15, EDGE)
 
 func _row(text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
@@ -363,4 +409,4 @@ func _keys_page() -> void:
 		Settings.reset_keys()
 		go("keys"))
 	_gap(8.0)
-	_words("Weapons are on 1 to 0 and the mouse wheel.", 17, EDGE)
+	_words("Weapons are also on 1 to 0 and the mouse wheel.", 17, EDGE)

@@ -47,9 +47,10 @@ Controls: click to capture the mouse, WASD or arrows to move, Shift to walk slow
 Ctrl or C to crouch, Space to jump, F to fly, Esc for the pause
 menu.
 Left mouse fires, right mouse zooms (assault and sniper rifle), 1 to 0 or the
-wheel pick a weapon. After dying, fire starts the level again.
+wheel pick a weapon; minus and equals pick a mech's eleventh and twelfth, and Q the
+weapon held before. After dying, fire starts the level again.
 Hold Tab to read the objectives, press 1 to 3 to answer a question, and Space to
-skip a scene. All but the weapon keys, F and Esc can
+skip a scene. All but the number keys, F and Esc can
 be changed in the settings. There is no "use" key: switches work by walking into them, as in the
 original. Add `--mod=<folder>` to layer
 replacement files over the original data.
@@ -104,6 +105,59 @@ are not held still for good by steady fire, shoot back when hit from far away an
 not turn on a friend for a stray shot. "Original game bugfixes" in the settings turns
 all of this off for those who want the game as it was.
 
+Eleven things the original never showed have a page of their own in the settings,
+"Graphical improvements", each with a switch. "Sharper surfaces" enlarges the game's
+small pictures with firmer edges, lays a finer grain over them close to, and sharpens
+the whole view a little. "Explosion aftermath" leaves a scorch mark, rubble and
+hanging smoke where something blew up, draws smoke behind rockets and shakes the view
+of anyone near. "Water splashes" throws up spray and rings where someone steps into
+water or a shot strikes it. "Truer model shading" works the shading of the models out
+from their shapes: the files shade about three in ten of them wrongly, a crate's sides
+as if they lay flat. "Light and shadow on characters" lays a soft shadow under people,
+things and pickups, which otherwise seem to float (under a sun only in the shade, where
+the sun casts none), reaching away from the lamps near them, and lets the light on
+somebody who walks change smoothly, not in the steps the level stores it in. "Hits and
+breakage" makes a body flash and keep a mark for a few seconds where a shot landed,
+blood on people and a scorched, briefly glowing spot on machines, with more sparks;
+leaves blood on the wall behind somebody who is shot; shows bullet marks in levels
+without a sun, where they could hardly be seen; and lets crates, glass and the like
+break into pieces of their own colour. "Rounded level geometry" finds the pipes, columns, arches and
+domes that a level builds from flat sides and lights them as the round things they
+stand for; it shows under the sun, a muzzle flash, a blast or a lamp that flickers,
+and changes nothing in the light the level stores as pictures. "Softer baked shadows"
+reads that stored light with a soft curve between its dots, which rounds the steps
+in a shadow's edge a little. "Shadows from gunfire and blasts" lets the light of a
+shot or a blast throw shadows for as long as it lasts, which shows in dark rooms.
+"Light shafts and smoke" lets the lamps light the haze in the air, a cone under a
+ceiling lamp and a glow round a bulb, and makes smoke a cloud that dims what lies
+behind it and takes the light of lamps, shots and blasts. "Dust, wrecks and heat"
+raises dust where somebody lands and under a mech's feet, lets a badly hit machine
+smoke and its wreck burn for a while, and makes the air waver over fire. The last
+three of the lights need the middle picture quality or the highest. Every picture
+these use is drawn by the program, but for the flames, which use the game's own
+picture of one where its files have it.
+
+The settings also offer a choice of how the edges in the picture are smoothed: not at
+all, FXAA, SMAA, TAA (as before, and what the game was tuned with), MSAA two, four or
+eight times, or a picture drawn half as large again and brought down to the screen.
+
+A city that stands on a slab among walls of sky, as the spires of level 34 do, has
+mist round the feet of its buildings, in the colour of the ground painted on that sky;
+without it they end in mid-air.
+
+Three changes to how a fight goes have a page too, "Gameplay changes", and can each be
+switched off for the game as it was. "Hit location": a shot to the head hurts twice as
+much (half as much again on a machine), one to an arm or a leg less, and the body
+flinches where it was hit. "Explosion force": a blast throws the player, enemies, the
+dead, dropped weapons and loose pieces away from it, heavy machines less. "Enemy AI":
+enemies hold their fire while a friend stands in the way and step aside, or past, for
+a clear shot; between bursts they run behind something within about nine metres,
+past the side of whatever stands in the way and back to cover that served before, or
+duck where they stand if they have a pose for it; they come out only as far as its
+edge to shoot again, crouched when they can see from down there; and they do not
+sidestep to where they lose sight of their enemy. Tanks, and whoever fights with a
+blade, fight as before.
+
 The opening scenes were compared with films of the original: how long each lasts, its
 camera's way, who the player is and when people move. A mech takes 1.6 seconds
 from its first order to its first step and then runs 288 units a second; people on foot take
@@ -133,7 +187,9 @@ every wind shaft; `check_looks.gd` tries the look of every weapon;
 `check_music.gd` plays every section of music and every change of mood;
 `check_views.gd` checks moving surfaces, glass, lost pictures, lamps that light only
 models, windows onto the sky, and things that ride along; `check_menu.gd` walks through
-every page of the menus, a pause, and saved progress.
+every page of the menus, a pause, and saved progress; `check_graphics.gd` tries the
+graphical improvements with each switch on and off; `check_gameplay.gd` does the same
+for hit location, explosion force, the enemies' tactics and the new weapon keys.
 
 ## Licence
 

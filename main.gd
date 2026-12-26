@@ -183,6 +183,8 @@ func _take_shots(folder: String, world: WorldFile, player: Player, builder: Leve
 	target.use_taa = true
 	target.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(target)
+	if Settings.values.sharp:
+		target.add_child(Settings.sharpening())
 	get_tree().create_timer(40.0).timeout.connect(_stop.bind("Capture took too long"))
 	for i in 60:
 		await get_tree().physics_frame

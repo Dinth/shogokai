@@ -15,6 +15,7 @@ var ammo := 0
 var value := ""
 var amount := 0.0
 var respawn := 0.0
+var dropped := false ## left by somebody who fell, not put there by the level
 var key := "" ## the name doors ask for
 var sends := ["", ""]
 var view: ModelView
@@ -22,6 +23,9 @@ var reach := 0.8
 var _clock := 0.0
 var _hidden := 0.0
 var _rest: Vector3
+var _stage: Stage
+var _shadow: GroundShadow
+var _flying := false ## thrown by a blast and not yet down
 
 ## Works out what a level object is. Returns false when it is not a pickup.
 func setup(o: Dictionary, stage: Stage) -> bool:
@@ -65,9 +69,44 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 	return true
 
 func settle(stage: Stage) -> void:
+	_stage = stage
 	_rest = stage.floor_below(global_position) + Vector3.UP * 19.0 * LevelBuilder.UNIT
 	view.set_light(stage.light_at(global_position))
 	global_position = _rest
+	if dropped:
+		# A blast can throw it. What the level put there keeps its place: a key
+		# thrown out of reach would end the game.
+		add_to_group("loose")
+	if Settings.values.get("grounded", true):
+		if _shadow == null:
+			_shadow = GroundShadow.new()
+			add_child(_shadow)
+			_shadow.setup(stage, Vector2.ONE * 0.75, true, 0.4)
+		_shadow.follow(global_position, 0.0, 1.5, null)
+
+## A blast throws it a little way, in an arc, to where it comes to rest again.
+func push(way: Vector3, speed: float) -> void:
+	if _stage == null or speed < 1.0 or _flying:
+		return
+	var far := Vector3(way.x, 0.0, way.z) * speed * 0.3
+	var wall := _stage.ray(global_position, global_position + far, null, Stage.WORLD)
+	if wall:
+		far = far.limit_length(maxf(global_position.distance_to(wall.position) - 0.4, 0.0))
+	var from := global_position
+	var to := _stage.floor_below(from + far) + Vector3.UP * 19.0 * LevelBuilder.UNIT
+	if absf(to.y - from.y) > 3.0: # over an edge: it stays
+		return
+	_flying = true
+	var high := clampf(speed * 0.08, 0.2, 1.0)
+	var flight := create_tween()
+	flight.tween_method(func(t: float) -> void:
+		global_position = from.lerp(to, t) + Vector3.UP * high * 4.0 * t * (1.0 - t)
+		if _shadow:
+			_shadow.follow(global_position, 0.0, 3.0, null), 0.0, 1.0, 0.35 + high * 0.4)
+	flight.tween_callback(func() -> void:
+		_flying = false
+		_rest = to
+		view.set_light(_stage.light_at(to)))
 
 func _process(delta: float) -> void:
 	_clock += delta
@@ -77,6 +116,8 @@ func _process(delta: float) -> void:
 	if _hidden > 0.0:
 		_hidden -= delta
 		visible = _hidden <= 0.0
+		if _shadow:
+			_shadow.visible = visible
 
 func _physics_process(_delta: float) -> void:
 	if not visible:
@@ -89,6 +130,8 @@ func _physics_process(_delta: float) -> void:
 			if respawn > 0.0:
 				_hidden = respawn
 				visible = false
+				if _shadow:
+					_shadow.visible = false
 			else:
 				queue_free()
 			return

@@ -174,6 +174,9 @@ func _run() -> void:
 			gone.free()
 			await _wait(1.5)
 			_expect("a shot still lands when its shooter is gone", player.health < before, "%.0f of %.0f" % [player.health, before])
+			for other: Fighter in _people(): # whoever is left from the checks above would shoot first, and settle it by luck
+				other.queue_free()
+			await _wait(0.2)
 			player.health = player.most
 			var friend := _place({"class": "UCA_Trooper"}, 4.0)
 			var foe := _place({"class": "CMC_Trooper"}, 9.0)
