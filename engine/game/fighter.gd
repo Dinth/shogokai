@@ -78,6 +78,8 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 			break
 	_size = Stage.SMALL if o.get("Small", false) else 5.0 if o.get("Large", false) else 1.0
 	arm = int(o.get("WeaponId", USUAL_ARMS.get(kind, Arms.NONE)))
+	if arm != Arms.NONE and not Arms.has(arm): # 35_FORTRESS asks for a weapon 7, which has no known model
+		arm = USUAL_ARMS.get(kind, Arms.NONE)
 	view = _dress(o)
 	if view == null:
 		return false
@@ -234,6 +236,9 @@ func hear(at: Vector3, by: Node3D) -> void:
 func _notice(who: Node3D) -> void:
 	if mood == Mood.IDLE or mood == Mood.ORDERS:
 		_tell("Spot", who)
+		if arm == Arms.NONE and not machine:
+			_panic(who)
+			return
 		say("SETAGG", 5, 0.6)
 		_wait = randf_range(0.25, 0.7) # time to react
 	target = who
@@ -405,6 +410,8 @@ func _fight(delta: float) -> Vector3:
 	if gap > (close if blade else _sight * 0.8):
 		_act("rr", true)
 		return _way_to(target.global_position) * _speed()
+	if not Arms.has(arm):
+		return Vector3.ZERO
 	# Rounds leave in the weapon's own rhythm, in bursts with a pause between.
 	_beat += delta
 	while _rounds.size() > 0 and _beat >= _rounds[0]:

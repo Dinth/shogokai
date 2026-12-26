@@ -147,6 +147,13 @@ func _run() -> void:
 			Input.action_release("fire")
 			await _wait(3.0)
 			_expect("a civilian runs from shots", one.mood == Fighter.Mood.PANIC and from.distance_to(one.global_position) > 2.0, "%.1f m" % from.distance_to(one.global_position))
+			one._idle() # calm again, then meets whoever hurt them
+			one._angry[player] = true
+			one._notice(player)
+			_expect("an unarmed person never fights", one.mood == Fighter.Mood.PANIC)
+			await _wait(1.0)
+			var odd := _place({"class": "FALLEN_Assassin", "Filename": "models\\enemies\\mca\\assassin.abc", "WeaponId": 7.0}, 9.0)
+			_expect("an unknown weapon number gives the usual weapon", odd != null and odd.arm == 3, str(odd.arm) if odd else "not built")
 			_expect("and does not shoot", one.shots == 0)
 			player.health = 40.0
 			player.armour = 0.0
