@@ -290,6 +290,8 @@ func _settings_page() -> void:
 	_pick("Picture quality", "quality", Settings.QUALITY)
 	_switch("Full screen", "fullscreen")
 	_switch("Wait for the screen (no tearing)", "vsync")
+	_switch("Original game bugfixes", "bugfixes")
+	_words("Puts right what went wrong in the original: broken lifts and switches, lamps without their glow, enemies held still by steady fire or blown up by their own rockets. In a level's own parts it counts from the next start of the level.", 15, EDGE)
 
 func _row(text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()

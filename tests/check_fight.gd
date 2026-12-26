@@ -1,8 +1,9 @@
 extends SceneTree
 ## Fights in the user's levels, without a screen: every weapon must fire, use
 ## rounds and hurt; enemies must notice, shoot and hurt back; civilians run;
-## pickups give; the dead stay down.
-## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_fight.gd -- <game folder> <part 0-7>
+## pickups give; the dead stay down. The last three parts try what went wrong in
+## fights of the original and must not here.
+## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_fight.gd -- <game folder> <part 0-10>
 
 var stage: Stage
 var player: Player
@@ -199,5 +200,131 @@ func _run() -> void:
 				for f: Fighter in _people():
 					shots += f.shots
 				_expect("%s: enemies attack" % level, shots > 0 and player.health + player.armour < full, "%d shots, health %.0f, armour %.0f; 12 s took %.1f s" % [shots, player.health, player.armour, (Time.get_ticks_msec() - began) / 1000.0])
+		8: # faults of the original that are put right
+			await _load("MULTI/OF_SEC1", false)
+			# 1. nobody is hurt by their own blast, except the player
+			var foe := _place({"WeaponId": 19.0}, 6.0)
+			foe.set_physics_process(false)
+			foe.health = 1000.0
+			stage.blast(foe.global_position + Vector3.UP * 0.1, 5.0, 100.0, foe, null)
+			_expect("a fighter's own blast spares it", foe.health == 1000.0, str(foe.health))
+			stage.blast(foe.global_position + Vector3.UP * 0.1, 5.0, 100.0, player, null)
+			_expect("the player's blast does not", foe.health < 1000.0, str(foe.health))
+			var other := _place({"WeaponId": 19.0}, 4.0)
+			other.set_physics_process(false)
+			other.health = 1000.0
+			stage.blast(other.global_position + Vector3.UP * 0.1, 5.0, 100.0, foe, null)
+			_expect("nor does another fighter's", other.health < 1000.0, str(other.health))
+			# 3. a stray shot from a comrade starts no fight
+			_expect("a comrade's stray shot is forgiven", not other.hates(foe) and other.mood != Fighter.Mood.FIGHT and other.health < 1000.0, "mood %d" % other.mood)
+			foe._angry[other] = true
+			other.hurt(5.0, other.global_position, foe)
+			_expect("a shot fired on purpose is not", other.hates(foe) and other.target == foe)
+			var friend := _place({"class": "UCA_Trooper"}, 5.0)
+			friend.set_physics_process(false)
+			friend.hurt(5.0, friend.global_position, player)
+			_expect("a friend hit by the player still turns on the player", friend.hates(player))
+			var enemy := _place({}, 7.0)
+			enemy.set_physics_process(false)
+			friend.hurt(5.0, friend.global_position, enemy)
+			_expect("and one hit by an enemy on that enemy", friend.hates(enemy))
+			for one: Fighter in [foe, other, friend, enemy]:
+				one.free()
+			await _wait(0.1)
+			# all of it can be turned off in the settings
+			Settings.values.bugfixes = false
+			var as_it_was := _place({"WeaponId": 19.0}, 6.0)
+			var beside := _place({"WeaponId": 19.0}, 4.0)
+			for one: Fighter in [as_it_was, beside]:
+				one.set_physics_process(false)
+				one.health = 1000.0
+			stage.blast(as_it_was.global_position + Vector3.UP * 0.1, 5.0, 100.0, as_it_was, null)
+			_expect("without the bugfixes a fighter's own blast hurts it", as_it_was.health < 1000.0, str(as_it_was.health))
+			_expect("and a comrade hit by it turns on the one who fired", beside.health < 1000.0 and beside.hates(as_it_was))
+			var levels := [{"Name": "wall1", "CanDamage": true}] as Array[Dictionary]
+			_expect("and no level is repaired", Repairs.apply("07_AVERNUS1", levels) == 0 and levels[0].CanDamage and Repairs.picture("SPRITES/GLOW.DTX") == "SPRITES/GLOW.DTX" and Repairs.music("informant") == "informant")
+			Settings.values.bugfixes = true
+			_expect("with them it is", Repairs.apply("07_AVERNUS1", levels) == 1 and not levels[0].CanDamage and Repairs.picture("SPRITES/GLOW.DTX") == "SPRITES/GLOW.SPR" and Repairs.music("informant") == "inform")
+			as_it_was.free()
+			beside.free()
+			await _wait(0.1)
+			var before := player.health + player.armour
+			stage.blast(player.global_position, 5.0, 50.0, player, null)
+			_expect("the player's own blast still hurts the player", player.health + player.armour < before, "%.0f of %.0f" % [player.health + player.armour, before])
+			player.health = player.most
+			await _wait(0.2)
+			# 2. steady fire does not hold somebody still for good
+			var held := _place({}, 6.0)
+			held.health = 1000000.0
+			player.most = 1000000.0
+			player.health = 1000000.0
+			var still := 0
+			var flinches := 0
+			var was := false
+			for i in 600:
+				await physics_frame
+				if i % 6 == 0: # ten hits a second
+					held.hurt(1.0, held.global_position, player)
+				var now := held._stagger > 0.0
+				still += int(now)
+				flinches += int(now and not was)
+				was = now
+			_expect("under ten hits a second for ten seconds somebody flinches", flinches > 0, "%d times" % flinches)
+			_expect("but is free for more than half of the time", still < 300, "held still for %.1f of 10 s" % (still / 60.0))
+			_expect("and shoots back meanwhile", held.shots > 0, "%d shots" % held.shots)
+			held.free()
+		9:
+			await _load("06_ENTRANCE", false)
+			player.most = 1000000.0
+			player.health = 1000000.0
+			# 4. shot from beyond its range, it shoots back from where it stands
+			var far := _place({"class": "CMC_Andra5", "Filename": "models\\enemies\\mca\\andra5.abc", "WeaponId": 0.0, "VisibleRange": 1000.0, "HearingRange": 500.0}, 34.0)
+			await _wait(1.0)
+			var from := far.global_position
+			_expect("an enemy 34 m away with 20 m of sight has not noticed", far.mood == Fighter.Mood.IDLE and stage.can_see(far.eye(), player.global_position), "mood %d, in view %s" % [far.mood, stage.can_see(far.eye(), player.global_position)])
+			far.hurt(5.0, far.global_position, player)
+			await _wait(3.0)
+			_expect("hit from there, it shoots back within three seconds", far.shots > 0, "%d shots" % far.shots)
+			_expect("from where it stands", far.global_position.distance_to(from) < 6.0, "moved %.1f m" % far.global_position.distance_to(from))
+			far.free()
+			await _wait(0.2)
+			# 5. a giant with a blade can reach
+			var full := player.health
+			var giant := _place({"class": "CMC_Andra5", "Filename": "models\\enemies\\mca\\andra5.abc", "WeaponId": 9.0, "Large": true}, 14.0)
+			await _wait(15.0)
+			_expect("a giant with a blade comes and hits", giant.shots > 0 and player.health < full, "half %s, %d swings, the player lost %.0f, %.1f m apart" % [giant.half, giant.shots, full - player.health, giant.global_position.distance_to(player.global_position)])
+			giant.free()
+			await _wait(0.2)
+			full = player.health
+			var usual := _place({"class": "CMC_Andra5", "Filename": "models\\enemies\\mca\\andra5.abc", "WeaponId": 9.0}, 8.0)
+			await _wait(10.0)
+			_expect("one of the usual size still does", usual.shots > 0 and player.health < full, "half %s, %d swings, the player lost %.0f, %.1f m apart" % [usual.half, usual.shots, full - player.health, usual.global_position.distance_to(player.global_position)])
+		10:
+			# whoever lost the player once must be able to fight again
+			await _load("MULTI/OF_SEC1", false)
+			player.most = 1000000.0
+			player.health = 1000000.0
+			var foe := _place({}, 8.0)
+			var post := foe.global_position
+			await _wait(6.0)
+			_expect("a trooper fights the player in front of it", foe.shots > 0, "%d shots" % foe.shots)
+			var home := player.global_position
+			player.set_physics_process(false)
+			player.global_position = home + Vector3.DOWN * 400.0 # out of sight, under the level
+			await _wait(30.0)
+			_expect("gives up when the player is gone for half a minute", foe.mood == Fighter.Mood.IDLE, "mood %d, %.1f m from its place" % [foe.mood, foe.global_position.distance_to(home)])
+			var shots := foe.shots
+			foe._seen_ago = 16.0 # as after a hunt that ran out of time, like Samantha's in 05_LZ_MINOTAUR
+			# The trooper has come to where the player stood. The player comes back to where the trooper stood.
+			player.global_position = stage.floor_below(post + Vector3.UP * 0.5) + Vector3.UP * (player.half_height + 0.05)
+			player.velocity = Vector3.ZERO
+			player.set_physics_process(true)
+			var way := player.global_position - foe.global_position
+			foe.face(player.global_position)
+			foe.global_rotation.y = atan2(-way.x, -way.z)
+			await _wait(0.2)
+			var in_view := stage.can_see(foe.eye(), player.global_position)
+			await _wait(8.0)
+			_expect("and fights again when the player is back in front of it", foe.shots > shots, "%d more shots, in view %s, mood %d" % [foe.shots - shots, in_view, foe.mood])
 	print("part %d: %s" % [part, "all good" if failed == 0 else "%d failed" % failed])
 	quit(1 if failed else 0)

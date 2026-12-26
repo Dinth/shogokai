@@ -9,6 +9,7 @@ const FIRST := {
 	"sound": 100.0, "effects": 100.0, "music": 70.0, ## loudness in percent
 	"mouse": 100.0, "invert": false, "view": 90.0, ## degrees across a 4:3 screen
 	"fullscreen": false, "vsync": true, "quality": 2, "bright": 100.0,
+	"bugfixes": true, ## faults of the original game put right, see Repairs
 }
 const BUSES := {"sound": "Master", "effects": "Effects", "music": "Music"}
 ## What can be put on other keys, in the order the menu lists it.

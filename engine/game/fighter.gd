@@ -4,7 +4,7 @@ extends CharacterBody3D
 ## or hears an enemy, then shoots, sidesteps, hunts, and finally falls.
 
 const UNIT := LevelBuilder.UNIT
-const BAD := ["CMC", "CRONIAN", "FALLEN", "UCA_BAD", "STRAGGLER", "ROGUE", "Gabriel", "Baku"]
+const BAD := ["CMC", "CRONIAN", "FALLEN", "UCA_BAD", "STRAGGLER", "ROGUE", "Gabriel", "Baku", "Samantha"]
 const GOOD := ["UCA", "SHOGO"]
 ## Strength when the level file leaves it to the game. A trooper falls to the
 ## fourth or fifth pistol hit, as in the original; the rest is scaled from that.
@@ -13,6 +13,9 @@ const STRENGTH := {"Trooper": 80.0, "Officer": 90.0, "ShockTrooper": 130.0, "Eli
 	"Ordog": 800.0, "Enforcer": 800.0, "Predator": 900.0, "Raksha": 900.0, "Assassin": 700.0, "AVC": 700.0, "UhlanA3": 900.0,
 	"Ruin150": 500.0, "Rascal": 250.0, "HammerHead": 400.0, "Vigilance": 350.0, "Sparrowhawk": 350.0, "DropShip": 2500.0}
 const REACTIONS := ["general_body", "l_shoulder", "r_shoulder", "head_back", "head_side"]
+## Seconds after a flinch before the next one. Without it steady fire holds
+## somebody still for good, as it did in the original. One of the Repairs.
+const RECOVERY := 1.0
 
 enum Mood {IDLE, FIGHT, HUNT, PANIC, DEAD, ORDERS}
 
@@ -49,7 +52,7 @@ var _beat := 0.0
 var _burst := 0
 var _rounds := PackedFloat32Array()
 var _dodge := 0
-var _stagger := 0.0
+var _stagger := -RECOVERY
 var _seen := Vector3.INF
 var _seen_ago := 0.0
 var _wait := 0.0
@@ -208,6 +211,12 @@ func hates(other: Node3D) -> bool:
 		return arm != Arms.NONE and (side in BAD and other.side in GOOD or side in GOOD and other.side in BAD)
 	return false
 
+## True when neither is the other's enemy. A stray shot between two such people
+## starts no fight; one fired on purpose does, because its shooter hates already.
+## One of the Repairs: without it anybody turns on whoever hit them.
+func _at_peace(other: Node3D) -> bool:
+	return Repairs.on() and other is Fighter and not hates(other) and not other.hates(self)
+
 func _idle() -> void:
 	mood = Mood.IDLE
 	target = null
@@ -244,6 +253,7 @@ func _notice(who: Node3D) -> void:
 	target = who
 	mood = Mood.FIGHT
 	_seen = who.global_position
+	_seen_ago = 0.0 # or whoever gave up a hunt before would give up this fight at once
 
 func _panic(from: Node3D) -> void:
 	if mood != Mood.PANIC:
@@ -258,7 +268,8 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	var soaked := minf(armour, amount * 0.5)
 	armour -= soaked
 	health -= amount - soaked
-	var somebody := by != self and (by is Player or by is Fighter) # not a prop, a trigger or its own shot
+	# Not a prop, a trigger, its own shot or a friend's stray one.
+	var somebody := by != self and (by is Player or by is Fighter) and not _at_peace(by)
 	if somebody:
 		_angry[by] = true
 	_tell("Damage", by)
@@ -268,7 +279,7 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 		_die(at)
 		return
 	say("PAIN", 3, 0.5)
-	if _stagger <= 0.0 and randf() < 0.45:
+	if _stagger <= (-RECOVERY if Repairs.on() else 0.0) and randf() < 0.45:
 		if _act(REACTIONS.pick_random()):
 			_stagger = minf(view.length(view.player.current_animation), 0.6)
 	if by == null or mood == Mood.ORDERS and not orders.gives_way:
@@ -408,9 +419,15 @@ func _fight(delta: float) -> Vector3:
 		return Vector3.ZERO
 	var blade: bool = Arms.of(arm).get("kind", "") == "blade"
 	var close: float = Arms.of(arm).get("reach", 1200.0) * UNIT * 0.7
-	if gap > (close if blade else _sight * 0.8):
+	if blade: # a blade is swung from the edge of the body: a giant cannot bring its middle that near
+		close = maxf(close, _touching(target) + 0.6)
+	else:
+		# Whoever is shot from further away than it would open fire shoots back from
+		# where it stands. The original's bosses could be picked off from afar.
+		close = INF if _angry.has(target) and Repairs.on() else _sight * 0.8
+	if gap > close:
 		_act("rr", true)
-		return _way_to(target.global_position) * _speed()
+		return _way_to(target.global_position, target) * _speed()
 	if not Arms.has(arm):
 		return Vector3.ZERO
 	# Rounds leave in the weapon's own rhythm, in bursts with a pause between.
@@ -450,19 +467,36 @@ func _shoot() -> void:
 	var way := (target.global_position - from).normalized()
 	# A muzzle poking through a wall must not shoot through it.
 	var start := eye() - global_basis.z * half.z
+	if Arms.of(arm).get("kind", "") == "blade": # swung at the height of whoever it is meant for
+		start.y = clampf(target.global_position.y, global_position.y - half.y * 0.7, global_position.y + half.y * 0.7)
 	shots += 1
 	_stage.fire(arm, start, (target.global_position - start).normalized(), from + way * 0.4 * _size, self, 0.5, _aim)
 
-## True when there is ground to stand on and no wall that way.
-func _open(way: Vector3) -> bool:
+## How far apart the middles of this body and another are when the two touch.
+func _touching(other: Node3D) -> float:
+	var wide := 0.0
+	var tall := 0.0
+	if other is Fighter:
+		wide = maxf(other.half.x, other.half.z)
+		tall = other.half.y
+	elif other is Player:
+		wide = other.body.radius * UNIT
+		tall = other.half_height
+	var up := minf(absf(other.global_position.y - global_position.y), half.y + tall)
+	return Vector2(maxf(half.x, half.z) + wide, up).length()
+
+## True when there is ground to stand on and no wall that way. Whoever is being
+## walked up to is not in the way.
+func _open(way: Vector3, goal: Node3D = null) -> bool:
 	var step := way * maxf(half.x * 2.0, 0.6)
-	if test_move(global_transform.translated(Vector3.UP * 0.1), step):
+	var met := KinematicCollision3D.new()
+	if test_move(global_transform.translated(Vector3.UP * 0.1), step, met) and (goal == null or met.get_collider() != goal):
 		return false
 	return not _stage.ray(global_position + step, global_position + step + Vector3.DOWN * (half.y + 1.5), self, Stage.WORLD).is_empty()
 
 ## Straight towards a place, sliding round what is in the way. Whoever starts on
 ## one side keeps to it for a while, or they would turn back and forth for ever.
-func _way_to(place: Vector3) -> Vector3:
+func _way_to(place: Vector3, goal: Node3D = null) -> Vector3:
 	var flat := Vector3(place.x - global_position.x, 0.0, place.z - global_position.z)
 	if flat.length() < half.x * 1.2:
 		return Vector3.ZERO
@@ -472,7 +506,7 @@ func _way_to(place: Vector3) -> Vector3:
 		turns = [0.0, 0.6, 1.2, 1.9, 2.5, -0.6, -1.2, -1.9, -2.5]
 	for turn: float in turns:
 		var way := ahead.rotated(Vector3.UP, turn * _side)
-		if _open(way):
+		if _open(way, goal):
 			if turn != 0.0:
 				_side *= signf(turn)
 				_around = 1.5

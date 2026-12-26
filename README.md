@@ -98,7 +98,11 @@ ShogoKai's own. A few volume curves inside the styles are left out. `--music=0` 
 it off, `--music=100` is the loudest; without it the volume in the settings counts.
 
 A few mistakes in the original's own levels are put right while loading. They are
-listed, with the reason for each, in `engine/world/repairs.gd`.
+listed, with the reason for each, in `engine/world/repairs.gd`. A few faults of its
+fights are put right too: enemies no longer blow themselves up with their own rockets,
+are not held still for good by steady fire, shoot back when hit from far away and do
+not turn on a friend for a stray shot. "Original game bugfixes" in the settings turns
+all of this off for those who want the game as it was.
 
 The opening scenes were compared with films of the original: how long each lasts, its
 camera's way, who the player is and when people move. A mech takes 1.6 seconds

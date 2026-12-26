@@ -433,6 +433,8 @@ func blast(at: Vector3, radius: float, damage: float, by: Node3D, spared: Node3D
 	for thing: Node3D in get_tree().get_nodes_in_group("hurtable"):
 		if thing == spared or thing.is_queued_for_deletion():
 			continue
+		if thing == by and by is Fighter and Repairs.on(): # the original's bosses blew themselves up with their own rockets
+			continue
 		var place: Vector3 = thing.middle() if thing.has_method("middle") else thing.global_position
 		var away := place.distance_to(at)
 		# Its own body must not count as cover: the way leads to its middle.
