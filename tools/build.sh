@@ -4,20 +4,30 @@
 set -euo pipefail
 
 godot=$1
-templates=$2
+templates=$(cd "$2" && pwd)
 project=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
-# Gives Godot a settings folder of its own that points to the templates.
+# Gives Godot a settings folder of its own that points to the templates. On Linux
+# Godot looks for it where XDG_DATA_HOME says, on macOS under the home folder.
 prepare() {
-	mkdir -p "$work/godot/export_templates" "$project/build"
+	local data="$work/godot"
+	if [ "$(uname)" = Darwin ]; then
+		data="$work/Library/Application Support/Godot"
+	fi
+	mkdir -p "$data/export_templates" "$project/build"
 	touch "$project/build/.gdignore"
-	ln -s "$templates" "$work/godot/export_templates/$(cat "$templates/version.txt")"
+	ln -s "$templates" "$data/export_templates/$(cat "$templates/version.txt")"
 }
 
 # Builds one preset from export_presets.cfg.
 build() {
-	XDG_DATA_HOME=$work XDG_CONFIG_HOME=$work XDG_CACHE_HOME=$work \
+	local home=$HOME
+	if [ "$(uname)" = Darwin ]; then
+		home=$work
+	fi
+	HOME=$home XDG_DATA_HOME=$work XDG_CONFIG_HOME=$work XDG_CACHE_HOME=$work \
 		"$godot" --headless --path "$project" --export-release "$1" "build/$2" 2>&1 | tee "$work/log"
 	# Godot reports success even when a part of the program is missing.
 	if grep -q "ERROR" "$work/log"; then
