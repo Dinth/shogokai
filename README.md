@@ -4,6 +4,22 @@ An unofficial engine for Shogo: Mobile Armor Division. **The original game is
 required**: ShogoKai reads the files of a copy you own and never changes them. None of
 those files are included here.
 
+## Testers wanted, above all on Windows
+
+Testing is very much appreciated, **particularly of the Windows program**. I have no
+way of testing it myself: it is built with every version, but I have never seen it run.
+Even "it starts and the first level plays" is useful to know.
+
+Download it from the [releases](https://github.com/Dinth/shogokai/releases), and tell me
+how it went by [opening an issue](https://github.com/Dinth/shogokai/issues/new), whether
+it worked or not. Please say:
+
+- which version of ShogoKai and of Windows (or Linux) it was, and which graphics card
+- which edition of Shogo you have, GOG or CD
+- what you did, in which level, and what went wrong; a screenshot helps
+- if it crashed or did not start, attach the log: `%APPDATA%\ShogoKai\logs\godot.log` on
+  Windows, `~/.local/share/ShogoKai/logs/godot.log` on Linux
+
 ## Clean room
 
 The code was generated with an AI (Claude) in a clean-room environment: from scratch,
@@ -30,7 +46,8 @@ such as the original CD, have not been tested.
 `ShogoKai.exe` (Windows) and `ShogoKai.x86_64` (Linux) hold everything ShogoKai needs in
 one file. Copy the one for your system into the folder where Shogo is installed, next to
 `SHOGO.REZ`, and start it. A graphics card with Vulkan is needed. On NixOS, start it with
-`steam-run ./ShogoKai.x86_64`. The Windows program has been built but not tried yet.
+`steam-run ./ShogoKai.x86_64`. The Windows program has been
+built but not tried yet; see "Testers wanted" above.
 
 To build both into `build/`, with Godot 4.7.2 and its export templates:
 
