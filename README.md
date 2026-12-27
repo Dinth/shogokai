@@ -81,6 +81,15 @@ scratch copies of the level data and watching the original. Own choices: how lon
 message stays on screen, how people get past each other on the way, and the
 question asked at a choice.
 
+A level tells people where to go with a script: "Script", a number or the word
+"Interruptable", then the orders. What the number means the levels do not say; it is
+not a time, since scripts that wait five seconds on their way carry a 3. ShogoKai
+follows such a script to its end. Its own choice is what breaks into one: nothing does
+while a scene is watched, and otherwise only an enemy's shot at somebody with a weapon.
+Whoever is hit turns on that enemy, those who follow a script close by do too, and when
+no enemy is left in sight they go on from where they stopped. The squad that runs
+ahead in the first level fights its way down the valley like this.
+
 Walk at a ladder or hold jump to climb, look down and walk to go down, turn round
 and walk to let go. In the original climbing speed depends on the frame rate; here
 it is always 300 units per second. Swimming speeds, 15 seconds of breath, wind
@@ -104,8 +113,8 @@ it off, `--music=100` is the loudest; without it the volume in the settings coun
 A few mistakes in the original's own levels are put right while loading. They are
 listed, with the reason for each, in `engine/world/repairs.gd`. A few faults of its
 fights are put right too: enemies no longer blow themselves up with their own rockets,
-are not held still for good by steady fire, shoot back when hit from far away and do
-not turn on a friend for a stray shot. "Original game bugfixes" in the settings turns
+are not held still for good by steady fire, shoot back when hit from far away and then
+come nearer between their bursts, and do not turn on a friend for a stray shot. "Original game bugfixes" in the settings turns
 all of this off for those who want the game as it was.
 
 Fourteen things the original never showed have a page of their own in the settings,
@@ -164,9 +173,21 @@ Vulkan; the ready-made program for Linux is built for Ubuntu and does not run on
 system. The same page of the settings removes the program and its pictures again. The
 enlarged pictures are made on your computer from your own game files and stay there.
 
+Pictures that lie in that folder already are used without the program: a folder made
+on another computer and copied over, `kept` and `needs.txt` in it, is enough. Switching
+on then downloads nothing. The game looks through its levels first, which takes a
+couple of seconds; with a large picture for every picture the levels are built from it
+just switches on, and otherwise it says how many are there and offers to use them as
+they are, the rest staying small, or to fetch the program after all. What people, mechs
+and weapons wear is counted as far as `needs.txt` lists it.
+
 The settings also offer a choice of how the edges in the picture are smoothed: not at
 all, FXAA, SMAA, TAA (as before, and what the game was tuned with), MSAA two, four or
 eight times, or a picture drawn half as large again and brought down to the screen.
+
+Menus, the display in play and everything written are laid out for a screen of 1600 by
+900 dots and stretched to the real one, so they take the same share of a 4K screen as
+of a small window; a wider or a taller screen has more room at its sides or above.
 
 A city that stands on a slab among walls of sky, as the spires of level 34 do, has
 mist round the feet of its buildings, in the colour of the ground painted on that sky;
@@ -243,7 +264,10 @@ graphical improvements with each switch on and off; `check_gameplay.gd` does the
 for hit location, explosion force, the enemies' tactics, the new weapon keys, weapon
 feel and critical hits, and checks what was put right for the bosses;
 `check_enlarged.gd` tries the enlarged textures with a stand-in for the program they
-need, so it downloads nothing.
+need, so it downloads nothing, and then without any program; `check_review.gd` holds
+what a review of the code put right, from a drawbridge that closes to sparks that are
+cleared away, and in its last part the first level's squad, a script that is broken
+into and taken up again, and what is made once and kept from level to level.
 
 ## Licence
 

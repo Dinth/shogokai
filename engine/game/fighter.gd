@@ -24,6 +24,7 @@ const RECOVERY := 1.0
 const HARM := {"head": [2.0, 1.5], "arm": [0.85, 1.0], "leg": [0.7, 0.8]}
 const MARKS := 3 ## hits that show on a body at one time
 const MARK_LASTS := 4.0 ## seconds, on the living
+const COOLED := 1.2 ## seconds after which a hit glows no more; on the dead a mark grows no older than this
 ## Who is given this sight or more, in level units, ten times the usual, is meant to watch the whole place and
 ## sees all round. Gabriel stands with his back to where the player comes in; everybody else sees what is before them.
 const WATCHFUL := 10000.0
@@ -73,6 +74,10 @@ var _beat := 0.0
 var _burst := 0
 var _rested := 0 ## the shots fired when it last thought about cover
 var _rounds := PackedFloat32Array()
+var _cried := 0.0 ## seconds until the next cry of pain
+var _passing := false ## walks through people and the player, see pass_through
+var _held := false ## it broke off its script to fight who shot it, and takes the script up again after
+var _opened := 0 ## the shots it had fired when it last turned on somebody: who has not fired since does not come nearer
 var _dodge := 0
 var _stagger := -RECOVERY
 var _seen := Vector3.INF
@@ -288,8 +293,10 @@ func say(line: String, count: int, chance := 1.0) -> void:
 			_stage.sounds.play(path, global_position)
 
 func hates(other: Node3D) -> bool:
-	if _angry.has(other):
-		return true
+	return _angry.has(other) or _opposed(other)
+
+## True for whoever is this one's enemy by the side it is on, whatever has passed between them.
+func _opposed(other: Node3D) -> bool:
 	if calm:
 		return false
 	if other is Player:
@@ -305,8 +312,17 @@ func _at_peace(other: Node3D) -> bool:
 	return Repairs.on() and other is Fighter and not hates(other) and not other.hates(self)
 
 func _idle() -> void:
-	mood = Mood.IDLE
 	target = null
+	_rounds.clear() # what was left of a burst is not fired all at once at whoever comes next
+	if _held and orders != null and not orders.over:
+		# The fight that broke into a script is over. Whoever else of the enemy
+		# stands in sight is dealt with first, then it is on with the script.
+		mood = Mood.ORDERS
+		_look_around()
+		_held = mood == Mood.FIGHT
+		return
+	_held = false
+	mood = Mood.IDLE
 	for wanted in ["ir1", "ik1", "static_model"]:
 		if _act(wanted, true):
 			break
@@ -330,13 +346,19 @@ func hear(at: Vector3, by: Node3D) -> void:
 		_panic(by)
 
 func _notice(who: Node3D) -> void:
+	var unarmed := arm == Arms.NONE and not machine
 	if mood == Mood.IDLE or mood == Mood.ORDERS:
 		_tell("Spot", who)
-		if arm == Arms.NONE and not machine:
+		if unarmed:
 			_panic(who)
 			return
 		say("SETAGG", 5, 0.6)
 		_wait = randf_range(0.25, 0.7) # time to react
+	elif unarmed: # running already, and still with nothing to fight with
+		_panic(who)
+		return
+	if target != who or mood != Mood.FIGHT:
+		_opened = shots
 	target = who
 	mood = Mood.FIGHT
 	_seen = who.global_position
@@ -446,7 +468,8 @@ func _show_marks(delta: float) -> void:
 	if _marks.is_empty():
 		return
 	for one: Array in _marks:
-		one[3] += delta
+		# On the dead only the glow goes: a mark there never comes to the age at which it fades.
+		one[3] = minf(one[3] + delta, maxf(one[3], COOLED)) if mood == Mood.DEAD else one[3] + delta
 	if _marks[0][3] > MARK_LASTS:
 		_marks.pop_front()
 	for v: ModelView in _views():
@@ -499,6 +522,7 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	health -= amount - soaked
 	# Not a prop, a trigger, its own shot or a friend's stray one.
 	var somebody := by != self and (by is Player or by is Fighter) and not _at_peace(by)
+	var foe := somebody and _opposed(by) # an enemy by its side: a friend's stray shot breaks into no script
 	if somebody:
 		_angry[by] = true
 	_tell("Damage", by)
@@ -509,16 +533,44 @@ func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	if health <= 0.0:
 		_die(at)
 		return
-	say("PAIN", 3, 0.5)
+	if _cried <= 0.0: # one cry for a load of shot, not one for each pellet
+		_cried = 0.4
+		say("PAIN", 3, 0.5)
 	if _stagger <= (-RECOVERY if Repairs.on() else 0.0) and randf() < (0.8 if _part == "head" else 0.45):
 		if _act(_flinch(at) if _part != "" else REACTIONS.pick_random()):
 			_stagger = minf(view.length(view.player.current_animation), 0.6)
-	if by == null or mood == Mood.ORDERS and not orders.gives_way:
+	if by == null:
 		return
+	if mood == Mood.ORDERS and not orders.gives_way:
+		# A script is followed whatever goes on beside the way. But nobody with a
+		# weapon lets an enemy shoot it down on that way: it turns on the enemy,
+		# and takes the script up again where it left it once that is settled.
+		# Not in a scene that is being watched, where everybody plays a part.
+		if not foe or arm == Arms.NONE or _stage.story.watching():
+			return
+		_held = true
+		_rally(by)
+	elif _held and foe and not _stage.story.watching(): # still under fire: a friend that has gone on with its script comes back
+		_rally(by)
 	if arm == Arms.NONE and not machine:
 		_panic(by)
 	elif mood != Mood.FIGHT and somebody:
 		_notice(by)
+
+## Those who follow a script close by, with a weapon and the same enemy, break
+## off with the one that was shot: a squad on its way is not shot down one by
+## one while the others run on. They hear it as far as they hear a shot.
+func _rally(against: Node3D) -> void:
+	for other: Node3D in get_tree().get_nodes_in_group("people"):
+		var friend := other as Fighter
+		if friend == null or friend == self or friend.mood != Mood.ORDERS or friend.orders == null or friend.orders.gives_way:
+			continue
+		if friend.arm == Arms.NONE or _opposed(friend) or not friend._opposed(against):
+			continue
+		if global_position.distance_to(friend.global_position) > friend._hearing * 2.0:
+			continue
+		friend._held = true
+		friend._notice(against)
 
 ## A machine that is badly hit smokes and throws a spark now and then.
 func _smoulder(delta: float) -> void:
@@ -592,12 +644,17 @@ func _physics_process(delta: float) -> void:
 			velocity.z *= rubs
 			Steps.slide(self)
 			_ground(delta)
+		if not _marks.is_empty() and _marks[-1][3] < COOLED:
+			_show_marks(delta)
 		return
+	if _passing and mood != Mood.ORDERS: # the script that let it through a crowd was broken off
+		pass_through(false)
 	_show_marks(delta)
 	if machine and health < full * 0.35:
 		_smoulder(delta)
 	_think -= delta
 	_stagger -= delta
+	_cried -= delta
 	_wait -= delta
 	_around -= delta
 	var wish := Vector3.ZERO
@@ -707,12 +764,19 @@ func _fight(delta: float) -> Vector3:
 	if blade: # a blade is swung from the edge of the body: a giant cannot bring its middle that near
 		close = maxf(close, _touching(target) + 0.6)
 	else:
-		# Whoever is shot from further away than it would open fire shoots back from
-		# where it stands. The original's bosses could be picked off from afar.
-		close = INF if _angry.has(target) and Repairs.on() else _sight * 0.8
-	if gap > close:
-		_act("rr", true)
-		return _way_to(target.global_position, target) * _speed()
+		close = _sight * 0.8
+	# Whoever is shot from further away than it would open fire shoots back from
+	# where it stands: the original's bosses could be picked off from afar. It
+	# does not stay there, though. Once it has fired, it comes nearer between its
+	# bursts, until it is as near as it likes to fight.
+	var far_shot: bool = not blade and gap > close and _angry.has(target) and Repairs.on()
+	if gap > close and not far_shot:
+		var nearer := _way_to(target.global_position, target)
+		if blade or nearer != Vector3.ZERO:
+			_act("rr", true)
+			return nearer * _speed()
+		# No way to come closer, by a ledge or behind a rail: with a gun, that is
+		# near enough. It would run on the spot for ever and never fire.
 	if not Arms.has(arm):
 		return Vector3.ZERO
 	# Rounds leave in the weapon's own rhythm, in bursts with a pause between.
@@ -737,6 +801,11 @@ func _fight(delta: float) -> Vector3:
 			if wise and shots > _rested: # only who has fired takes cover: nobody opens a fight by hiding
 				_rested = shots
 				wise.rest()
+	if far_shot and shots > _opened and _wait > 0.0 and _rounds.is_empty():
+		var nearer := _way_to(target.global_position, target)
+		if nearer != Vector3.ZERO:
+			_act("rr", true)
+			return nearer * _speed()
 	if _wait > 0.0 and _rounds.is_empty() and wise and wise.stuck(): # no room to step clear of a friend: past them
 		_act("rr", true)
 		return _way_to(target.global_position, target) * _speed()
@@ -899,7 +968,10 @@ func receive(message: String, from: Node3D) -> void:
 		return
 	var list := Events.orders(message)
 	if not list.is_empty() and list[0][0] == "script":
+		if _passing: # what the script before this one allowed ends with it
+			pass_through(false)
 		orders = Orders.new(self, _stage, message)
+		_held = false
 		mood = Mood.ORDERS
 		_floats = false
 		_rounds.clear()
@@ -934,8 +1006,10 @@ func obey(order: PackedStringArray, from: Node3D) -> void:
 			var thing := _stage.events.find(order[1])
 			if thing:
 				face(thing.global_position)
-		"destroy": hurt(health + armour * 2.0 + 1.0, global_position, from)
-		"damage": hurt(order[1].to_float(), global_position, from)
+		# Nobody's doing, as far as the one hit can tell: whoever walked into the
+		# trigger that sent this did not fire, and is not told of a kill.
+		"destroy": hurt(health + armour * 2.0 + 1.0, global_position, null)
+		"damage": hurt(order[1].to_float(), global_position, null)
 		"remove": queue_free()
 		"changeweapon", "weaponid":
 			if _gun:
@@ -957,6 +1031,7 @@ func obey(order: PackedStringArray, from: Node3D) -> void:
 ## The end of a script: hostile people go for their target.
 func released(aim: Node3D, state: String) -> void:
 	orders = null
+	_held = false
 	if mood == Mood.DEAD:
 		return
 	if state in ["idle", "aggressive", "defensive"]:
@@ -1005,6 +1080,7 @@ func perform(motion: String, looping: bool) -> float:
 
 ## Lets somebody who is stuck in a crowd walk through it.
 func pass_through(on: bool) -> void:
+	_passing = on
 	collision_mask = Stage.WORLD if on else Stage.WORLD | Stage.PEOPLE | Stage.PLAYERS
 
 ## A lift takes along whoever stands on it.

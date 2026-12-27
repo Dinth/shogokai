@@ -1,6 +1,7 @@
 class_name SoundBox
 extends Node3D
-## Plays sounds from the user's files, each decoded once.
+## Plays sounds from the user's files, each decoded once: once for all the
+## levels that are played from the same files, see `_kept`.
 
 const NEAR := 300.0 * LevelBuilder.UNIT
 
@@ -9,9 +10,16 @@ var missing: PackedStringArray
 var _files: GameFiles
 var _cache := {}
 var _loops := {}
+## Decoded sounds outlast a level: a rifle sounds the same in the next one.
+## [the files they are from, sounds, repeating sounds]; begun anew with other files.
+static var _kept := []
 
 func _init(files: GameFiles) -> void:
 	_files = files
+	if _kept.is_empty() or _kept[0] != files:
+		_kept = [files, {}, {}]
+	_cache = _kept[1]
+	_loops = _kept[2]
 
 func has(path: String) -> bool:
 	return _files.has(path)
@@ -25,8 +33,8 @@ func stream(path: String) -> AudioStream:
 				data.append(0)
 			data.encode_u32(4, data.size() - 8)
 		_cache[key] = AudioStreamWAV.load_from_buffer(data) if data.size() > 44 else null
-		if _cache[key] == null:
-			missing.append(key)
+	if _cache[key] == null and not missing.has(key):
+		missing.append(key)
 	return _cache[key]
 
 ## The same sound, repeating without an end.

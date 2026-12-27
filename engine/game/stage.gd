@@ -500,7 +500,7 @@ func fire(id: int, eye: Vector3, way: Vector3, muzzle: Vector3, by: Node3D, harm
 			if i == 0:
 				sounds.play_any("SOUNDS/WEAPONS/IMPACTS/FLESH/IMPACT", 5, hit.position, -4.0)
 		elif not body is Player and not arm.has("beam"):
-			var kind := surface(hit)
+			var kind := 20 if body is Fighter else surface(hit) # only a machine comes here: its armour rings as metal
 			var look := Looks.of(id)
 			effects.bullet_hit(hit.position, hit.normal, kind, 0.35 if arm.mech else 0.16, body is StaticBody3D and not body is Prop and not arm.get("quiet", false), body)
 			if look.has("burst") and i % 2 == 0:

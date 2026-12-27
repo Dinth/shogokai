@@ -301,15 +301,23 @@ func strip(path: String) -> Dictionary:
 		names = sprite.frames
 	for name in names:
 		name = Repairs.picture(name)
-		var image := _image(name) if _files.has(name) else null
-		if image:
-			found.frames.append(_texture(image, false))
+		var one := _plain(name) if _files.has(name) else null
+		if one:
+			found.frames.append(one)
 	return found
 
 ## A plain texture from the user's files, or null.
 func picture(path: String) -> Texture2D:
-	var image := _image(path)
-	return _texture(image, false) if image else null
+	return _plain(path)
+
+## A texture's own small picture as the files hold it, made once however many
+## ask for it: every lamp of a kind has the same glow, and a level has hundreds.
+func _plain(path: String) -> ImageTexture:
+	var key := "plain|" + path.to_upper()
+	if not _drawn_as.has(key):
+		var image := _image(path)
+		_drawn_as[key] = _texture(image, false) if image else null
+	return _drawn_as[key]
 
 ## All pictures of an animated one, and how many it shows each second.
 func film(path: String) -> Dictionary:

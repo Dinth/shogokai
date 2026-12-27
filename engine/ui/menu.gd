@@ -14,6 +14,7 @@ var paused := false ## a pause menu over a running level, not the main menu
 var where := "" ## name of the level being played
 var page := ""
 var trouble := "" ## why nothing can be played; then only that is shown
+var files: GameFiles ## the game's own files, for the page that looks into them; not always given
 var _shade := ColorRect.new()
 var _column := VBoxContainer.new()
 var _scroll: ScrollContainer
@@ -123,10 +124,11 @@ func _input(event: InputEvent) -> void:
 
 func back() -> void:
 	Settings.save()
-	if page == "fetching":
+	if page in ["fetching", "kept"]:
 		Enlarger.stop()
 	go({"keys": "settings", "graphics": "settings", "gameplay": "settings",
-		"enlarge": "graphics", "fetching": "graphics", "unenlarge": "graphics"}.get(page, "main"))
+		"enlarge": "graphics", "fetching": "graphics", "unenlarge": "graphics",
+		"kept": "graphics", "partly": "graphics"}.get(page, "main"))
 
 # Pages
 
@@ -145,6 +147,8 @@ func go(name_of: String) -> void:
 		"graphics": _graphics_page()
 		"gameplay": _gameplay_page()
 		"enlarge": _enlarge_page()
+		"kept": _kept_page()
+		"partly": _partly_page()
 		"fetching": _fetching_page()
 		"unenlarge": _unenlarge_page()
 		"leave": _leave_page()
@@ -340,7 +344,9 @@ func _graphics_page() -> void:
 	_words("Where the level has a sun or a moon, its light streams past roofs and through gaps when one looks towards it.", 15, EDGE)
 	_enlarged_row()
 
-## "Enlarged textures" needs a program of its own, so switching it on asks first.
+## "Enlarged textures" needs a program of its own, so switching it on asks
+## first: unless large pictures lie in the folder already, made on another
+## computer or before the program was taken away. Those need nothing fetched.
 func _enlarged_row() -> void:
 	var button := Button.new()
 	button.name = "enlarged"
@@ -349,15 +355,66 @@ func _enlarged_row() -> void:
 	button.text = "On" if Settings.values.enlarged else "Off"
 	button.pressed.connect(func() -> void:
 		if not Settings.values.enlarged and not Enlarger.installed():
-			go("enlarge")
-			return
+			if Enlarger.kept() == 0:
+				go("enlarge")
+				return
+			if not Enlarger.complete(): # as far as is known: the page looks, and comes back here if all is there
+				go("partly" if files == null or Enlarger.found.get("folder", "") == Enlarger.folder() else "kept")
+				return
 		Settings.put("enlarged", not Settings.values.enlarged)
 		button.text = "On" if Settings.values.enlarged else "Off")
 	_row("Enlarged textures").add_child(button)
-	_words("A neural network draws the pictures on walls, floors, people, mechs and weapons four times as large, with detail the small ones only hint at. It needs a separate program, fetched once if you agree. Every level loads longer the first time it is visited, while its pictures are enlarged; after that they are kept. Counts from the next start of a level.", 15, EDGE)
+	_words("A neural network draws the pictures on walls, floors, people, mechs and weapons four times as large, with detail the small ones only hint at. It needs a separate program, fetched once if you agree; pictures that are in its folder already are used without it. Every level loads longer the first time it is visited, while its pictures are enlarged; after that they are kept. Counts from the next start of a level.", 15, EDGE)
 	if Enlarger.installed():
 		_words("The program is in place, with %d enlarged pictures, in %s" % [Enlarger.kept(), Enlarger.folder()], 15, EDGE)
 		_button("Remove the program and its pictures", go.bind("unenlarge")).add_theme_font_size_override("font_size", 19)
+	elif Enlarger.kept() > 0:
+		var rest := "Every picture the levels are built from is among them." if Enlarger.complete() else "A picture that has none stays small."
+		_words("No program is in place: the %d enlarged pictures in %s are used as they are. %s" % [Enlarger.kept(), Enlarger.folder(), rest], 15, EDGE)
+		_button("Download the program", go.bind("enlarge")).add_theme_font_size_override("font_size", 19)
+		_button("Remove the pictures", go.bind("unenlarge")).add_theme_font_size_override("font_size", 19)
+
+## Large pictures lie in the folder and no program does. They may be all the
+## levels need: this looks, and switches on at once if so.
+func _kept_page() -> void:
+	_title("ENLARGED TEXTURES")
+	_words("Looking through the levels...", 22)
+	var words: Label = _column.get_child(_column.get_child_count() - 1)
+	_gap(14.0)
+	_button("Stop", back)
+	_look_through(words)
+
+func _look_through(words: Label) -> void:
+	if files:
+		await Enlarger.survey(files, get_tree(), func(done: int, all: int) -> void:
+			if is_instance_valid(words):
+				words.text = "Looking through the levels  %d / %d" % [done, all])
+	if page != "kept" or not is_instance_valid(words): # left while it ran
+		return
+	if files and Enlarger.complete():
+		Settings.put("enlarged", true)
+		Settings.save()
+		go("graphics")
+	else:
+		go("partly")
+
+## Some of the pictures are there, or nobody can tell how many: the player chooses.
+func _partly_page() -> void:
+	_title("ENLARGED TEXTURES", "Some of the pictures are here already.")
+	if Enlarger.found.get("folder", "") == Enlarger.folder():
+		_words("%d of the %d pictures the levels are built from have a large one in this folder:" % [Enlarger.found.kept, Enlarger.found.wanted], 19, Color.WHITE)
+	else:
+		_words("%d large pictures lie in this folder:" % Enlarger.kept(), 19, Color.WHITE)
+	_words(Enlarger.folder(), 16, EDGE)
+	_words("They can be used as they are, and nothing is downloaded. Every other picture then stays as small as it is in the game. The program that makes the missing ones can be fetched now or later.", 19)
+	_gap(14.0)
+	_button("Not now", back)
+	_button("Switch on with what is here", func() -> void:
+		Settings.put("enlarged", true)
+		Settings.save()
+		go("graphics"))
+	if not Enlarger.package().is_empty():
+		_button("Download the program", go.bind("enlarge"))
 
 ## Asks before anything is fetched, and says what it will cost.
 func _enlarge_page() -> void:
@@ -405,7 +462,10 @@ func _fetch(words: Label) -> void:
 			one.text = "Back"
 
 func _unenlarge_page() -> void:
-	_title("REMOVE?", "The program and the %d pictures it made are deleted. The game's own files are not touched." % Enlarger.kept())
+	if Enlarger.installed():
+		_title("REMOVE?", "The program and the %d pictures it made are deleted. The game's own files are not touched." % Enlarger.kept())
+	else:
+		_title("REMOVE?", "The %d enlarged pictures are deleted. The game's own files are not touched." % Enlarger.kept())
 	_button("Keep them", back)
 	_button("Remove", func() -> void:
 		Settings.put("enlarged", false)

@@ -11,6 +11,7 @@ var _id: int
 var _owner: Node3D
 var _speed: Vector3
 var _age := 0.0
+var _flown := 0.0 ## metres, for showing it once it is clear of the view
 var _harm := 1.0
 var _stuck := false
 var _target: Node3D
@@ -66,7 +67,7 @@ func _point() -> void:
 
 func _physics_process(delta: float) -> void:
 	_age += delta
-	visible = visible or _age * _speed.length() > HIDDEN
+	visible = visible or _flown > HIDDEN
 	if not is_instance_valid(_owner):
 		_owner = null # the shooter may be gone before the shot lands
 	if _arm.has("fuse") and _age > _arm.fuse or _age > 8.0:
@@ -76,6 +77,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if _arm.has("drop"):
 		_speed.y -= _arm.drop * LevelBuilder.UNIT * delta
+	if is_instance_valid(_target) and _target.health <= 0.0:
+		_target = null # it flies on straight: the dead are not chased into the ground
 	if is_instance_valid(_target) and _age > 0.15:
 		var want := (_target.global_position - global_position).normalized()
 		_speed = _speed.move_toward(want * _speed.length(), _speed.length() * 2.5 * delta).normalized() * _speed.length()
@@ -86,10 +89,12 @@ func _physics_process(delta: float) -> void:
 	if _smokes > 0.0 and visible:
 		_stage.effects.trail(global_position, hit.position if hit else to, _smokes)
 	if hit.is_empty():
+		_flown += global_position.distance_to(to)
 		global_position = to
 		_point()
 		return
 	global_position = hit.position + hit.normal * 0.03
+	visible = true # whatever lands or bounces is no longer before the eye: a mine laid at one's feet shows
 	var struck: Node3D = hit.collider
 	if _arm.has("fuse") and not (struck is Fighter or struck is Player): # bounces until its time is up
 		if _arm.get("sticks", false): # a mine holds on where it lands

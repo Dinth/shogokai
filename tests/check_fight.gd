@@ -280,15 +280,24 @@ func _run() -> void:
 			await _load("06_ENTRANCE", false)
 			player.most = 1000000.0
 			player.health = 1000000.0
-			# 4. shot from beyond its range, it shoots back from where it stands
+			# 4. shot from beyond its range, it shoots back from where it stands, and then comes nearer
 			var far := _place({"class": "CMC_Andra5", "Filename": "models\\enemies\\mca\\andra5.abc", "WeaponId": 0.0, "VisibleRange": 1000.0, "HearingRange": 500.0}, 34.0)
 			await _wait(1.0)
 			var from := far.global_position
 			_expect("an enemy 34 m away with 20 m of sight has not noticed", far.mood == Fighter.Mood.IDLE and stage.can_see(far.eye(), player.global_position), "mood %d, in view %s" % [far.mood, stage.can_see(far.eye(), player.global_position)])
 			far.hurt(5.0, far.global_position, player)
-			await _wait(3.0)
+			var away := from.distance_to(player.global_position)
+			var fired_at := -1.0
+			for i in 180:
+				await physics_frame
+				if fired_at < 0.0 and far.shots > 0:
+					fired_at = far.global_position.distance_to(player.global_position)
 			_expect("hit from there, it shoots back within three seconds", far.shots > 0, "%d shots" % far.shots)
-			_expect("from where it stands", far.global_position.distance_to(from) < 6.0, "moved %.1f m" % far.global_position.distance_to(from))
+			# It may step aside before it fires, as in any fight; it does not run up first.
+			_expect("the first time from as far away as it stood", fired_at > away - 1.5, "%.1f m away when hit, %.1f m when it fired" % [away, fired_at])
+			await _wait(6.0)
+			var gap := far.global_position.distance_to(player.global_position)
+			_expect("and then comes nearer between its bursts, but not up to the player", gap < 28.0 and gap > 6.0 and far.mood == Fighter.Mood.FIGHT, "%.1f m away after nine seconds, fires from %.1f m" % [gap, far._sight * 0.8])
 			far.free()
 			await _wait(0.2)
 			# 5. a giant with a blade can reach

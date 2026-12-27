@@ -5,7 +5,9 @@ extends RefCounted
 ## part of ShogoKai: the player chooses to fetch it, from its makers' own page.
 ## A picture is enlarged once, while a level loads, and then kept on disk in a
 ## folder beside the game, so that only the first visit to a level waits for it.
-## Nothing here is drawn in the middle of play.
+## Nothing here is drawn in the middle of play. Pictures that are kept are used
+## whether or not the program is there: a folder of them made on another
+## computer, or left when the program was taken away, needs nothing fetched.
 
 const MODEL := "realesrgan-x4plus"
 const TIMES := 4
@@ -38,6 +40,11 @@ static var root := ""
 static var runner := Callable()
 static var _fetching: HTTPRequest
 static var _given_up := {} ## pictures the program did not make; not tried again before the game is started anew
+## What survey() last found, or nothing: {"wanted", "kept", "folder"}.
+static var found := {}
+## The levels survey() looks through; all of the game's while this is empty. Tests name one or two.
+static var levels := PackedStringArray()
+static var _looks := 0 ## counts the looks through the levels; one that is no longer the last gives up
 
 # Where things are
 
@@ -71,9 +78,10 @@ static func installed() -> bool:
 			return false
 	return true
 
-## True when levels are to be drawn with enlarged pictures.
+## True when levels are to be drawn with enlarged pictures: the switch is on,
+## and there is the program to make them or there are pictures made before.
 static func on() -> bool:
-	return Settings.values.get("enlarged", false) and installed()
+	return Settings.values.get("enlarged", false) and (installed() or kept() > 0)
 
 ## How many pictures are kept.
 static func kept() -> int:
@@ -81,9 +89,53 @@ static func kept() -> int:
 	if not DirAccess.dir_exists_absolute(folder().path_join("kept")):
 		return 0
 	for one in DirAccess.get_files_at(folder().path_join("kept")):
-		if not one.ends_with("-glow.webp"):
+		if one.ends_with(".webp") and not one.ends_with("-glow.webp"):
 			count += 1
 	return count
+
+## Looks through the levels for the pictures they are drawn with and counts
+## those that have a large one kept: {"wanted", "kept", "folder"}, also left in
+## `found`. With all of them kept the program has nothing left to make for the
+## levels. `tell` hears (levels looked through, levels in all). A level at a
+## time with a frame between, so that whatever shows the wait stays alive; a
+## look that was stopped returns nothing and leaves `found` as it was.
+## What people, mechs and weapons wear is counted as far as earlier levels noted
+## it (see note): which of it a level needs shows only when the level is played.
+static func survey(files: GameFiles, tree: SceneTree, tell := Callable()) -> Dictionary:
+	var through := levels.duplicate()
+	if through.is_empty():
+		for path in files.list("DAT"):
+			if path.begins_with("WORLDS/"):
+				through.append(path.trim_prefix("WORLDS/").trim_suffix(".DAT"))
+		through.sort()
+	var here := folder()
+	var seen := {} # names of textures looked at
+	var have := {} # kept name of each picture worth enlarging: whether it is kept
+	_looks += 1
+	var mine := _looks
+	for i in through.size():
+		if tell.is_valid():
+			tell.call(i, through.size())
+		await tree.process_frame
+		if _looks != mine: # stopped, or begun anew
+			return {}
+		var world := WorldFile.new()
+		if world.parse(files.read("WORLDS/%s.DAT" % through[i])) != OK:
+			continue
+		for named in wanted(world, files):
+			if seen.has(named):
+				continue
+			seen[named] = true
+			for path in MaterialLibrary.pictures_of(files, named):
+				var data := files.read(path) if files.has(path) else PackedByteArray()
+				if worth(data):
+					have[name_of(data)] = FileAccess.file_exists(_kept(name_of(data)))
+	found = {"wanted": have.size(), "kept": have.values().count(true), "folder": here}
+	return found
+
+## True when the last look through the levels found a large picture for every one of theirs.
+static func complete() -> bool:
+	return found.get("folder", "") == folder() and found.wanted > 0 and found.kept == found.wanted
 
 # The pictures
 
@@ -358,8 +410,9 @@ static func install(host: Node, tell := Callable()) -> String:
 		return "The program was fetched but did not work on this computer. It needs a graphics card with Vulkan."
 	return ""
 
-## Stops a download that is under way.
+## Stops a download that is under way, and a look through the levels.
 static func stop() -> void:
+	_looks += 1
 	if _fetching and is_instance_valid(_fetching):
 		_fetching.cancel_request()
 		_done_fetching()
@@ -426,6 +479,8 @@ static func try_out(tree: SceneTree) -> bool:
 
 ## Takes away the program and every picture it made.
 static func remove() -> void:
+	stop()
+	found = {} # what a look through the levels counted is gone with them
 	for part: String in ["program", "kept", "work"]:
 		_empty(folder().path_join(part))
 	for one: String in ["needs.txt", "download.zip"]:

@@ -26,8 +26,7 @@ func setup(from: ModelLibrary.Kit, material: Material, scale_by: float) -> void:
 	body.mesh = kit.mesh
 	body.skin = kit.skin
 	body.material_override = material
-	var reach := maxf(kit.file.high.length(), kit.file.low.length()) * ModelLibrary.UNIT
-	body.custom_aabb = AABB(-Vector3.ONE * reach, Vector3.ONE * reach * 2.0)
+	body.custom_aabb = AABB(-Vector3.ONE * kit.reach, Vector3.ONE * kit.reach * 2.0)
 	body.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	bones.add_child(body)
 	body.skeleton = body.get_path_to(bones)
@@ -69,7 +68,8 @@ func has(motion: String) -> bool:
 func length(motion: String) -> float:
 	return kit.motions.get_animation(motion).length if has(motion) else 0.0
 
-## Plays a motion; looping ones keep going when asked for again.
+## Plays a motion; looping ones keep going when asked for again. "blend" is
+## the time over which the pose it finds turns into its own.
 func play(motion: String, looping := false, blend := 0.12, speed := 1.0) -> bool:
 	if not has(motion):
 		return false
@@ -78,7 +78,9 @@ func play(motion: String, looping := false, blend := 0.12, speed := 1.0) -> bool
 	if looping:
 		if player.current_animation == motion and player.is_playing():
 			return true
-	else:
+	elif player.assigned_animation == motion:
+		# The same motion once more starts from its beginning. Only then is the
+		# player stopped: stopped before every motion, none would ever blend.
 		player.stop(true)
 	player.play(motion, blend, speed)
 	return true

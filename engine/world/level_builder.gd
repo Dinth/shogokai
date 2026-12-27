@@ -80,8 +80,12 @@ var _ground_mist := 0.0 ## how fast the mist over a painted ground thickens down
 static func to_godot(v: Vector3) -> Vector3:
 	return Vector3(v.x, v.y, -v.z) * UNIT
 
+## A turn stored in a level file, in this engine's axes. Depth runs the other
+## way here, which turns round what goes about the other two axes and leaves a
+## turn about depth itself as it is: the drawbridge of 05_LZ_MINOTAUR shows it,
+## whose two halves meet over the trench only this way.
 static func to_basis(euler: Vector3) -> Basis:
-	return Basis.from_euler(Vector3(-euler.x, -euler.y, -euler.z))
+	return Basis.from_euler(Vector3(-euler.x, -euler.y, euler.z))
 
 func _process(delta: float) -> void:
 	_clock += delta
@@ -97,6 +101,9 @@ func _process(delta: float) -> void:
 			_haze_wait = 0.4
 			_haze_goal = 1.0 if open_above(from.global_position) else 0.0
 		_haze = move_toward(_haze, _haze_goal, delta * HAZE_TURN)
+	if air == null or air.has_meta(DiveView.UNDER): # the water's own murk is in the air: see DiveView
+		return
+	if far_haze:
 		air.fog_density = FAR_HAZE * _haze if Settings.values.get("haze", true) else 0.0
 	if _ground_mist > 0.0:
 		air.fog_height_density = _ground_mist if Settings.values.get("haze", true) else 0.0

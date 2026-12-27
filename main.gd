@@ -7,6 +7,13 @@ static var journey := {}
 ## Set when the player goes back to the main menu.
 static var home := false
 var _materials: MaterialLibrary ## of the level being played
+## The game's own files and its sounds, opened once and kept while levels change
+## and start over: "of" says which folder they are, "files" and "sounds" hold
+## them. What is made from them and is the same in every level, a model's shape
+## or a decoded sound, is kept for as long as these are (see ModelLibrary,
+## SoundBox). With a mod nothing is kept: whoever works on one changes its files
+## and starts the level again to see them.
+static var _shelf := {}
 
 const BACKDROP := ["05_LZ_MINOTAUR", "camera3"] ## level and scene camera behind the main menu
 
@@ -26,11 +33,16 @@ func _ready() -> void:
 	var folder: String = options.get("game", _game_folder())
 	Player.may_fly = options.has("fly")
 	var level: String = journey.get("level", options.get("level", "06_ENTRANCE"))
-	var files := GameFiles.new()
-	if files.mount_archive(folder.path_join("SHOGO.REZ")) != OK:
-		return _stop("The game files were not found. Put this program in the folder where Shogo: Mobile Armor Division is installed, next to the file SHOGO.REZ.\n\nLooked in: " + folder)
-	if options.has("mod") and files.mount_folder(options["mod"]) != OK:
-		return _stop("Could not open mod folder: " + options["mod"])
+	if _shelf.get("of", "") != folder or options.has("mod"):
+		_shelf = {"of": folder}
+	var files: GameFiles = _shelf.get("files")
+	if files == null:
+		files = GameFiles.new()
+		if files.mount_archive(folder.path_join("SHOGO.REZ")) != OK:
+			return _stop("The game files were not found. Put this program in the folder where Shogo: Mobile Armor Division is installed, next to the file SHOGO.REZ.\n\nLooked in: " + folder)
+		if options.has("mod") and files.mount_folder(options["mod"]) != OK:
+			return _stop("Could not open mod folder: " + options["mod"])
+		_shelf.files = files
 	if home or not (journey.has("level") or options.has("level") or options.has("shots")):
 		await _open_menu(files)
 		return
@@ -44,7 +56,11 @@ func _ready() -> void:
 	if journey.has("story"): # as it was on arrival, also when the level starts again
 		Events.story = journey.story.duplicate()
 	if journey.get("kept", false):
-		Progress.keep(journey, title)
+		# The briefing stays in what is kept: a level started again from the menu
+		# shows it. That it was shown already matters only until this level is left.
+		var kept := journey.duplicate()
+		kept.erase("briefed")
+		Progress.keep(kept, title)
 	var curtain := await _curtain(title)
 	if Enlarger.on(): # the first visit to a level waits here for its large pictures
 		await Enlarger.fill(files, Enlarger.wanted(world, files), get_tree(), _tell.bind(curtain))
@@ -65,11 +81,14 @@ func _ready() -> void:
 	if builder.sky_view:
 		builder.sky_view.follow = player.camera
 	if not options.has("empty"):
-		var sound_files := GameFiles.new()
-		if sound_files.mount_archive(folder.path_join("SOUND.REZ")) != OK:
-			push_warning("No sounds found in: " + folder)
-		if options.has("mod"):
-			sound_files.mount_folder(options["mod"])
+		var sound_files: GameFiles = _shelf.get("sounds")
+		if sound_files == null:
+			sound_files = GameFiles.new()
+			if sound_files.mount_archive(folder.path_join("SOUND.REZ")) != OK:
+				push_warning("No sounds found in: " + folder)
+			if options.has("mod"):
+				sound_files.mount_folder(options["mod"])
+			_shelf.sounds = sound_files
 		var stage := Stage.new()
 		add_child(stage)
 		stage.setup(files, builder, world, sound_files)
@@ -86,15 +105,15 @@ func _ready() -> void:
 		player.unpack(journey.get("bag", {}))
 		stage.leaving.connect(_travel.bind(player, files))
 		stage.events.send(builder.start.get("TriggerTarget", ""), builder.start.get("TriggerMessage", ""), player)
-		if journey.get("briefing", "") != "":
+		if journey.get("briefing", "") != "" and not journey.get("briefed", false):
 			stage.story.transmit("", journey.briefing)
-			journey.briefing = ""
+			journey.briefed = true # not again when the level starts over after a death
 		if options.get("arms", "") == "all":
 			player.arsenal.give_all()
 		print("filled: ", stage.counts)
 	print("spawn ", builder.spawn.origin, " body ", kind)
 	if not options.has("shots"):
-		_allow_pause(title)
+		_allow_pause(title, files)
 	if curtain:
 		curtain.queue_free()
 	if journey.get("kept", false):
@@ -139,6 +158,7 @@ func _open_menu(files: GameFiles) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Settings.show_window()
 	var menu := Menu.new()
+	menu.files = files
 	add_child(menu)
 	menu.chosen.connect(func(to: Dictionary) -> void:
 		Settings.save()
@@ -164,10 +184,11 @@ func _open_menu(files: GameFiles) -> void:
 	if builder.sky_view:
 		builder.sky_view.follow = camera
 
-func _allow_pause(title: String) -> void:
+func _allow_pause(title: String, files: GameFiles) -> void:
 	Settings.show_window()
 	var menu := Menu.new(true)
 	menu.where = title
+	menu.files = files
 	add_child(menu)
 	menu.left.connect(func() -> void:
 		home = true

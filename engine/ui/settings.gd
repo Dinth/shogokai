@@ -236,6 +236,12 @@ static func show_smoothing(view: Viewport = null) -> void:
 	if pass_over:
 		(pass_over.get_child(0).material as ShaderMaterial).set_shader_parameter("amount", _sharpening())
 
+## How many dots a view is drawn with. Menus, the display in play and all that
+## is written are laid out on a screen of 1600 by 900 dots and stretched to the
+## real one (see project.godot), so a view's own count of them is not its size.
+static func dots(view: Viewport) -> Vector2i:
+	return Vector2i((view.get_visible_rect().size * view.get_stretch_transform().get_scale()).round())
+
 ## How large the level is drawn, as a share of the screen.
 static func _scale() -> float:
 	return [0.75, 1.0, 1.0][values.quality] * (1.5 if values.smoothing == LARGER else 1.0)

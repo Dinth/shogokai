@@ -48,13 +48,19 @@ void vertex() {
 // ends where its patch does, so towards the rim the plain reading takes over,
 // which is also what keeps two polygons alike where they meet.
 vec3 light_at(vec2 uv) {
+	vec2 at = uv * vec2(textureSize(light_sheet, 0));
+	vec2 first = patch.xy + 0.5;
+	vec2 last = patch.zw + 0.5;
+	if (patch.z + patch.w > 0.0) { // it has a picture of its own in the sheet
+		// With MSAA a dot on a polygon's rim is worked out a little outside the
+		// polygon, where the sheet holds some other polygon's light.
+		at = clamp(at, first, last);
+		uv = at / vec2(textureSize(light_sheet, 0));
+	}
 	vec3 plain = texture(light_sheet, uv).rgb;
 	if (soft_light < 0.5) {
 		return plain;
 	}
-	vec2 at = uv * vec2(textureSize(light_sheet, 0));
-	vec2 first = patch.xy + 0.5;
-	vec2 last = patch.zw + 0.5;
 	vec2 rim = min(at - first, last - at);
 	float inside = smoothstep(0.0, 1.0, min(rim.x, rim.y));
 	if (inside <= 0.0) {
@@ -90,7 +96,11 @@ void fragment() {
 	// The picture lies in level axes, where north is the other way round.
 	float cover = dot(texture(clouds, (vec2(place.x, -place.z) - cloud_drift * TIME) / cloud_size).rgb, vec3(0.2126, 0.7152, 0.0722));
 	float shadow = mix(1.0, pow(cloud_base + cover, 2.2), cloud_strength);
-	baked = COLOR.rgb * light_at(UV2);
+	// A colour that runs from corner to corner comes out below nothing just
+	// outside a polygon's dark side, and with MSAA a dot on the rim is worked out
+	// there. A power of that is no number at all, and the lamp glow then spreads
+	// the one dot over the view as a white bar.
+	baked = max(COLOR.rgb, vec3(0.0)) * light_at(UV2);
 	ALBEDO = base * pow(baked, vec3(2.2)) * shadow;
 	bare = base / max(ALBEDO, 0.0005);
 	EMISSION = texture(glow_map, spot).rgb * glow + ALBEDO * baked_glow;
@@ -135,7 +145,8 @@ void light() {
 		DIFFUSE_LIGHT += bare * max(pow(both, vec3(2.2)) - pow(baked, vec3(2.2)), 0.0) * max(baked_glow, shaded);
 	} else {
 		DIFFUSE_LIGHT += lit * LIGHT_COLOR / PI * lamp_share;
-		float glint = pow(max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0), 24.0);
+		vec3 between = LIGHT + VIEW; // nothing at all with the lamp straight behind what is looked at
+		float glint = pow(max(dot(NORMAL, between / max(length(between), 0.0001)), 0.0), 24.0);
 		SPECULAR_LIGHT += sheen * glint * lit * LIGHT_COLOR / PI * 0.8 * max(baked.r, max(baked.g, baked.b));
 	}
 }

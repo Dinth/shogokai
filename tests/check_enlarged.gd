@@ -5,8 +5,10 @@ extends SceneTree
 ## made once only; its cover and its glow must survive; a level must be drawn
 ## with the large pictures while it still measures by the small ones; skins
 ## must follow once the level's cast is there; a fetched package must be the
-## expected one or be thrown away; and removing must take everything of the
-## feature and nothing else.
+## expected one or be thrown away; pictures that lie in the folder must be
+## used without any program, with a look through the levels that says whether
+## some are missing; and removing must take everything of the feature and
+## nothing else.
 ## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_enlarged.gd -- <game folder>
 
 const LEVEL := "MULTI/OF_SEC1"
@@ -68,6 +70,7 @@ func _run() -> void:
 	_expect("and the switch alone does not make it so", not Enlarger.on())
 	_rings()
 	_packages()
+	await _asks()
 	Enlarger.runner = _plainly
 	_expect("with a program and the switch it is on", Enlarger.on())
 	Settings.values.enlarged = false
@@ -77,7 +80,8 @@ func _run() -> void:
 	await _level(files, game)
 	await _failing(files)
 	_needs(files)
-	await _menu()
+	await _without(files)
+	await _menu(files)
 	_removal()
 	print("ENLARGED %s" % ("all good" if failed == 0 else "%d FAILED" % failed))
 	quit(1 if failed else 0)
@@ -290,31 +294,163 @@ func _button(menu: Menu, text: String) -> Button:
 			return one
 	return null
 
-func _menu() -> void:
+func _said(menu: Menu) -> String:
+	var words := ""
+	for one: Label in menu.find_children("*", "Label", true, false):
+		if not one.is_queued_for_deletion():
+			words += one.text + "\n"
+	return words
+
+## Nothing in the folder and no program: switching on asks before it fetches.
+func _asks() -> void:
 	Settings.values.enlarged = false
-	Enlarger.runner = Callable()
 	var menu := Menu.new()
 	root.add_child(menu)
 	await process_frame
 	menu.go("graphics")
 	await process_frame
-	var words := ""
-	for one: Label in menu.find_children("*", "Label", true, false):
-		words += one.text + "\n"
+	var words := _said(menu)
 	_expect("the page says what enlarging costs", words.contains("Enlarged textures") and words.contains("loads longer the first time"))
-	_expect("and offers no removal while nothing is installed", _button(menu, "Remove the program and its pictures") == null)
+	_expect("and offers no removal while nothing is installed", _button(menu, "Remove the program and its pictures") == null and _button(menu, "Remove the pictures") == null)
 	_button(menu, "enlarged").pressed.emit()
 	_expect("switching on without the program asks first", menu.page == "enlarge" and not Settings.values.enlarged)
 	await process_frame
-	words = ""
-	for one: Label in menu.find_children("*", "Label", true, false):
-		words += one.text + "\n"
+	words = _said(menu)
 	var has_pack := not Enlarger.package().is_empty()
 	_expect("the question names the software, its source, the folder and the longer loading", not has_pack or (words.contains("additional software")
 		and words.contains("Real-ESRGAN") and words.contains(Enlarger.ABOUT) and words.contains(home) and words.contains("Loading screens will be longer")))
 	_expect("declining is the first choice", not has_pack or menu.find_children("*", "Button", true, false)[0].text == "Not now")
 	_button(menu, "Not now" if has_pack else "Back").pressed.emit()
 	_expect("declining leaves it off and fetches nothing", menu.page == "graphics" and not Settings.values.enlarged and not Enlarger.installed())
+	menu.queue_free()
+	Settings.values.enlarged = true
+
+## Large pictures in the folder and no program, as when the folder was made on
+## another computer: they are used as they are, nothing is made, and a look
+## through the levels says whether any are missing.
+func _without(files: GameFiles) -> void:
+	var world := WorldFile.new()
+	world.parse(files.read("WORLDS/%s.DAT" % LEVEL))
+	await Enlarger.fill(files, Enlarger.wanted(world, files), self) # with what play noted since
+	Enlarger.runner = Callable() # the program is gone, its pictures are not
+	Settings.values.enlarged = true
+	_expect("pictures without the program are enough for the switch", not Enlarger.installed() and Enlarger.kept() > 10 and Enlarger.on())
+	var lacking := ""
+	for one in files.list("DTX"):
+		if one.replace("\\", "/").to_upper().begins_with("TEXTURES/") and Enlarger.worth(files.read(one)) and not Enlarger.has(files.read(one)):
+			lacking = one
+			break
+	var before := Enlarger.kept()
+	runs = 0
+	var made: int = await Enlarger.fill(files, PackedStringArray([lacking]), self)
+	_expect("nothing is made without the program", made == 0 and runs == 0 and Enlarger.kept() == before and not DirAccess.dir_exists_absolute(home.path_join("work")))
+	var builder := LevelBuilder.new()
+	root.add_child(builder)
+	builder.build(world, files, LEVEL)
+	var library := builder.materials
+	var path := ""
+	for m in world.models:
+		for t: String in m.textures:
+			if path == "" and not t.to_upper().ends_with(".SPR") and Enlarger.has(files.read(t)):
+				path = t
+	_expect("a level is drawn with the pictures that are there", library.enlarging and library.plain.is_empty()
+		and Vector2(library._picture(path, false).get_size()) == library.texture_size(path) * Enlarger.TIMES)
+	_expect("and a picture that has none stays small", Vector2(library._picture(lacking, false).get_size()) == library.texture_size(lacking) and library.plain.has(lacking), lacking)
+	builder.queue_free()
+	_expect("before anybody looked, nothing is known to be all there", not Enlarger.complete())
+	Enlarger.levels = PackedStringArray([LEVEL])
+	var heard := []
+	var found: Dictionary = await Enlarger.survey(files, self, func(done: int, all: int) -> void: heard.append([done, all]))
+	_expect("a look through a level finds a large picture for each of its own", found.get("wanted", 0) > 10 and found.get("kept", 0) == found.get("wanted", 0)
+		and found.get("folder", "") == home and Enlarger.complete() and heard == [[0, 1]], str(found))
+	Enlarger.levels = PackedStringArray([LEVEL, "01_AMBUSH"])
+	found = await Enlarger.survey(files, self)
+	_expect("with another level it counts what is missing", found.get("wanted", 0) > found.get("kept", 0) and found.get("kept", 0) > 10 and not Enlarger.complete(), str(found))
+	var known := Enlarger.found
+	var answer := [null]
+	var look := func() -> void: answer[0] = await Enlarger.survey(files, self)
+	look.call()
+	Enlarger.stop()
+	await process_frame
+	await process_frame
+	_expect("a look that is stopped gives up and changes nothing", answer[0] == {} and Enlarger.found == known, str(answer[0]))
+	var elsewhere := Enlarger.root
+	Enlarger.root = home + "_other"
+	_expect("what was counted in one folder says nothing about another", not Enlarger.complete() and not Enlarger.on())
+	Enlarger.root = elsewhere
+
+func _until(menu: Menu, left: String) -> void:
+	for i in 1200:
+		if menu.page != left:
+			return
+		await process_frame
+
+func _menu(files: GameFiles) -> void:
+	Settings.values.enlarged = false
+	Enlarger.runner = Callable()
+	Enlarger.found = {}
+	Enlarger.levels = PackedStringArray([LEVEL, "01_AMBUSH"])
+	var menu := Menu.new()
+	root.add_child(menu)
+	await process_frame
+	menu.go("graphics")
+	await process_frame
+	var words := _said(menu)
+	_expect("the page says that the pictures are used without a program", words.contains("No program is in place") and words.contains("the %d enlarged pictures" % Enlarger.kept())
+		and words.contains(home) and _button(menu, "Download the program") != null and _button(menu, "Remove the pictures") != null and _button(menu, "Remove the program and its pictures") == null)
+	_button(menu, "enlarged").pressed.emit()
+	_expect("a menu that cannot look into the game asks what to do with them", menu.page == "partly" and not Settings.values.enlarged)
+	await process_frame
+	words = _said(menu)
+	_expect("and says how many lie where, and that nothing is downloaded", words.contains("%d large pictures lie in this folder" % Enlarger.kept()) and words.contains(home) and words.contains("nothing is downloaded"))
+	_expect("declining is the first choice there too", menu.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return not b.is_queued_for_deletion())[0].text == "Not now")
+	_button(menu, "Not now").pressed.emit()
+	_expect("declining leaves it off", menu.page == "graphics" and not Settings.values.enlarged)
+	await process_frame
+	menu.files = files
+	_button(menu, "enlarged").pressed.emit()
+	_expect("with the game's files it looks through the levels first", menu.page == "kept" and not Settings.values.enlarged)
+	await process_frame
+	_button(menu, "Stop").pressed.emit()
+	_expect("the look can be stopped", menu.page == "graphics" and not Settings.values.enlarged)
+	for i in 6:
+		await process_frame
+	_expect("and then leaves everything as it was", menu.page == "graphics" and not Settings.values.enlarged and Enlarger.found.is_empty())
+	_button(menu, "enlarged").pressed.emit()
+	await _until(menu, "kept")
+	_expect("it finds pictures missing and asks", menu.page == "partly" and not Settings.values.enlarged and Enlarger.found.get("wanted", 0) > Enlarger.found.get("kept", 0), str(Enlarger.found))
+	await process_frame
+	_expect("with the count of both", _said(menu).contains("%d of the %d pictures the levels are built from" % [Enlarger.found.get("kept", 0), Enlarger.found.get("wanted", 0)]))
+	_button(menu, "Switch on with what is here").pressed.emit()
+	_expect("they can be switched on as they are", menu.page == "graphics" and Settings.values.enlarged and Enlarger.on())
+	await process_frame
+	_expect("and the page shows it", _button(menu, "enlarged").text == "On" and _said(menu).contains("A picture that has none stays small."))
+	_button(menu, "enlarged").pressed.emit()
+	_expect("the switch switches off as ever", menu.page == "graphics" and not Settings.values.enlarged)
+	_button(menu, "enlarged").pressed.emit()
+	_expect("what was counted once is not counted again", menu.page == "partly")
+	menu.back()
+	await process_frame
+	Enlarger.found = {}
+	Enlarger.levels = PackedStringArray([LEVEL])
+	_button(menu, "enlarged").pressed.emit()
+	_expect("with every picture there it looks", menu.page == "kept")
+	await _until(menu, "kept")
+	_expect("and switches on without a question", menu.page == "graphics" and Settings.values.enlarged and Enlarger.complete())
+	await process_frame
+	_expect("saying so", _said(menu).contains("Every picture the levels are built from is among them."))
+	_button(menu, "enlarged").pressed.emit()
+	_button(menu, "enlarged").pressed.emit()
+	_expect("after that the switch just switches", menu.page == "graphics" and Settings.values.enlarged)
+	_button(menu, "Remove the pictures").pressed.emit()
+	_expect("removing the pictures asks first, and speaks of pictures only", menu.page == "unenlarge")
+	await process_frame
+	_expect("in its own words", _said(menu).contains("The %d enlarged pictures are deleted" % Enlarger.kept()))
+	_button(menu, "Keep them").pressed.emit()
+	_expect("and can be declined", menu.page == "graphics" and Enlarger.kept() > 0 and Settings.values.enlarged)
+	await process_frame
+	Settings.values.enlarged = false
+	Enlarger.found = {}
 	Enlarger.runner = _plainly # as if it were installed
 	menu.go("graphics")
 	await process_frame
@@ -325,18 +461,21 @@ func _menu() -> void:
 	_button(menu, "Keep them").pressed.emit()
 	_expect("and can be declined", menu.page == "graphics" and Enlarger.kept() > 0 and Settings.values.enlarged)
 	menu.queue_free()
+	Enlarger.levels = PackedStringArray()
 
 func _removal() -> void:
 	var beside := home + "_beside.txt"
 	FileAccess.open(beside, FileAccess.WRITE).store_string("not ours")
 	Enlarger._empty(home.get_base_dir())
 	_expect("nothing outside the feature's folder can be emptied", FileAccess.file_exists(beside) and DirAccess.dir_exists_absolute(home))
+	Enlarger.found = {"wanted": 3, "kept": 3, "folder": home}
 	var menu := Menu.new()
 	root.add_child(menu)
 	menu.go("unenlarge")
 	_button(menu, "Remove").pressed.emit()
 	_expect("removing takes the pictures, the list and the folder, and switches off",
 		not DirAccess.dir_exists_absolute(home) and not Settings.values.enlarged and Enlarger.kept() == 0 and Enlarger.needs().is_empty())
+	_expect("and what a look had counted", Enlarger.found.is_empty() and not Enlarger.complete())
 	_expect("and leaves what lies beside it", FileAccess.file_exists(beside))
 	DirAccess.remove_absolute(beside)
 	menu.queue_free()

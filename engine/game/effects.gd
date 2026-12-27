@@ -31,6 +31,7 @@ var _mark_pictures := {} ## bullet marks and beams
 var _bursts := {} ## [process material, mesh] of each kind of burst
 var _kept: Array[Material] = [] ## never shown; they keep the shaders loaded
 var _scorches: Array[Node3D] = []
+var _scorch_look: StandardMaterial3D ## of every flat scorch patch
 var _clouds := {} ## [process material, mesh] of each kind of smoke
 var _trails := {} ## the smoke of all trails of one size, as one set of particles
 var laid := 0 ## puffs of trail smoke so far
@@ -43,6 +44,8 @@ var clouds := 0 ## clouds of smoke that take light, now
 var _billows: NoiseTexture3D ## where a cloud of smoke is thick and where thin
 var fires := 0 ## wrecks burning now
 var _flames := {} ## [process material, mesh] of the flames of each size
+var _tongue: Array = [] ## the game's picture of a flame made fit to be added to the view, or null; made once
+static var _spatters := {} ## the pictures of blood, drawn once for all levels
 var _heat: ShaderMaterial ## hot air that makes the view waver
 var _heat_sheet: QuadMesh
 static var _burnt: Array[ImageTexture] = [] ## a scorch mark as a picture, and as what it leaves of the light; drawn once
@@ -79,6 +82,8 @@ func warm_up(at: Vector3) -> void:
 	beam(at, at + Vector3.RIGHT, Color.RED, Color.RED)
 	sparks(at, Vector3.UP, Color.WHITE)
 	blood(at, Vector3.UP)
+	for i in SPATTERS: # drawn behind the loading screen, not at the first shot that draws blood
+		_mark_pictures["BLOOD%d" % i] = _spatter_picture("BLOOD%d" % i)
 	mark(at, Vector3.UP, 0.1)
 	explosion(at, 0.5, Color.WHITE)
 	explosion(at, 0.5, Color.WHITE, true)
@@ -426,10 +431,19 @@ func _burst(at: Vector3, way: Vector3, color: Color, count: int, size: float, se
 	p.lifetime = seconds
 	p.one_shot = true
 	p.explosiveness = 1.0
-	p.finished.connect(p.queue_free)
+	# As far as the fastest of them can fly: a set whose own box is out of view is not drawn at all.
+	var reach := speed * seconds + 0.5 * fall.length() * seconds * seconds + size
+	p.visibility_aabb = AABB(Vector3.ONE * -reach, Vector3.ONE * reach * 2.0)
 	add_child(p)
 	p.global_position = at
-	p.emitting = true
+	_throw(p)
+
+## Starts particles that are thrown out once, and frees them when the last is
+## gone. Switching a new set on does not do that: the engine counts it as running
+## already and never says that it finished, so every hit would leave its set behind.
+static func _throw(p: GPUParticles3D) -> void:
+	p.finished.connect(p.queue_free)
+	p.restart()
 
 func sparks(at: Vector3, normal: Vector3, color: Color, size := 1.0) -> void:
 	_burst(at, normal, color, 10, 0.03 * size, 0.35, 3.0 * size, Vector3.DOWN * 6.0, 3.0, 55.0)
@@ -466,10 +480,9 @@ func mark(at: Vector3, normal: Vector3, size: float, kind := "STONE1", on: Node3
 	var flat: bool = _materials.outdoor.is_empty() and Settings.values.get("impacts", true) and (_warming or _loose(at, normal, turned, size * 0.45).is_empty())
 	var d: Node3D
 	if _marks.size() >= MAX_MARKS:
-		d = _marks.pop_front()
-		if not is_instance_valid(d): # gone with the door or the pane it was on
-			d = null
-		elif flat or not d is Decal:
+		var old: Variant = _marks.pop_front() # it may be gone with the door or the pane it was on
+		d = old if is_instance_valid(old) else null
+		if d and (flat or not d is Decal):
 			d.queue_free()
 			d = null
 	if d == null and flat:
@@ -548,7 +561,7 @@ func aftermath(at: Vector3, radius: float, fiery := true) -> void:
 	var ground := _surface_near(at, radius * 0.6 + 0.3)
 	var away: Vector3 = ground.normal if ground else Vector3.ZERO
 	if ground:
-		_burn(ground.position, away, clampf(radius * 2.0, 0.6, 4.0))
+		_burn(ground.position, away, clampf(radius * 2.0, 0.6, 4.0), ground.collider)
 	if fiery:
 		_throw_rubble(at + away * 0.15, away, radius)
 		smoke(at + away * radius * 0.25, radius)
@@ -576,7 +589,7 @@ func _surface_near(at: Vector3, reach: float) -> Dictionary:
 ## laid over a surface can darken it: there a flat patch just above the surface
 ## takes light away from what shows through it. It needs flat ground under all
 ## of it, so by a ledge it is smaller, or left out.
-func _burn(at: Vector3, normal: Vector3, size: float) -> void:
+func _burn(at: Vector3, normal: Vector3, size: float, on: Node3D = null) -> void:
 	if _burnt.is_empty():
 		_burnt = _draw_scorch()
 	var flat := _materials.outdoor.is_empty()
@@ -605,21 +618,27 @@ func _burn(at: Vector3, normal: Vector3, size: float) -> void:
 			size *= 0.35
 	var mark: Node3D
 	if _scorches.size() >= MAX_SCORCHES:
-		mark = _scorches.pop_front()
-	elif flat:
+		var old: Variant = _scorches.pop_front() # it may be gone with what it lay on
+		if is_instance_valid(old):
+			old.queue_free()
+	if flat:
 		var patch := MeshInstance3D.new()
 		var sheet := PlaneMesh.new()
 		sheet.size = Vector2.ONE
 		patch.mesh = sheet
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-		m.albedo_texture = _burnt[1]
-		m.disable_fog = true
-		patch.material_override = m
+		if _scorch_look == null:
+			_scorch_look = StandardMaterial3D.new()
+			_scorch_look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_scorch_look.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+			_scorch_look.albedo_texture = _burnt[1]
+			_scorch_look.disable_fog = true
+		patch.material_override = _scorch_look
 		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mark = patch
-		add_child(mark)
+		# A flat patch stays where it is put. On a door, a lift or what can be shot
+		# to pieces it belongs to that, or it would hang in the air once that is gone.
+		var carried: bool = is_instance_valid(on) and (on is AnimatableBody3D or on is Breakable)
+		(on if carried else self).add_child(mark)
 	else:
 		var d := Decal.new()
 		d.texture_albedo = _burnt[0]
@@ -632,7 +651,7 @@ func _burn(at: Vector3, normal: Vector3, size: float) -> void:
 		mark.global_transform = Transform3D(turned, at)
 		mark.size = Vector3(size, 0.5, size)
 	else:
-		mark.global_transform = Transform3D(turned.scaled(Vector3(size, 1.0, size)), at + normal * 0.012)
+		mark.global_transform = Transform3D(turned * Basis.from_scale(Vector3(size, 1.0, size)), at + normal * 0.012)
 
 ## The corners of a patch that have no flat ground under them, as ways from its middle.
 func _loose(at: Vector3, normal: Vector3, turned: Basis, reach: float) -> Array[Vector3]:
@@ -813,10 +832,11 @@ func smoke(at: Vector3, size: float, seconds := 4.5, cloud := true, shade := 0.2
 	p.lifetime = seconds
 	p.one_shot = true
 	p.explosiveness = 0.7 # the last of it rises when the first is thinning
-	p.finished.connect(p.queue_free)
+	var reach := size * (0.4 * seconds + 1.5) + 0.15 * seconds * seconds # how far it drifts, see _cloud
+	p.visibility_aabb = AABB(Vector3.ONE * -reach, Vector3.ONE * reach * 2.0)
 	add_child(p)
 	p.global_position = at
-	p.emitting = true
+	_throw(p)
 	if cloud:
 		_cloud_of_smoke(at, size, seconds)
 
@@ -928,8 +948,10 @@ func _flame_kind(size: float) -> Array:
 	how.gravity = Vector3.UP * 1.2
 	# The game's own picture of a flame, where the files have it: tongues that
 	# stand upright. Without it, soft round ones turned any way.
-	var film := _film("SPRITES/IMPACTFLAME.SPR")
-	var tongue: Texture2D = _clean_flame(film.frames[mini(1, film.frames.size() - 1)]) if not film.frames.is_empty() and film.solid else null
+	if _tongue.is_empty(): # every size of fire has the same picture: cleaning it anew for each held the game up in a fight
+		var film := _film("SPRITES/IMPACTFLAME.SPR")
+		_tongue = [_clean_flame(film.frames[mini(1, film.frames.size() - 1)]) if not film.frames.is_empty() and film.solid else null]
+	var tongue: Texture2D = _tongue[0]
 	how.angle_min = -25.0 if tongue else 0.0
 	how.angle_max = 25.0 if tongue else 360.0
 	how.scale_min = 0.6
@@ -1032,7 +1054,7 @@ func spatter(at: Vector3, way: Vector3) -> void:
 		return
 	var kind := "BLOOD%d" % _dice.randi_range(0, SPATTERS - 1)
 	if not _mark_pictures.has(kind):
-		_mark_pictures[kind] = _draw_spatter(kind.hash())
+		_mark_pictures[kind] = _spatter_picture(kind)
 	# As large as the wall is flat round it: a mark over an edge is laid on as
 	# the engine lays marks, and that hardly shows without a sun (see mark()).
 	var size := _dice.randf_range(0.8, 1.3)
@@ -1044,6 +1066,13 @@ func spatter(at: Vector3, way: Vector3) -> void:
 			break
 		size *= 0.7
 	mark(hit.position, n, size, kind, hit.collider)
+
+## One of the pictures of blood. They are the same in every level, and drawing
+## one takes long enough to be felt, so each is drawn once and kept.
+static func _spatter_picture(kind: String) -> ImageTexture:
+	if not _spatters.has(kind):
+		_spatters[kind] = _draw_spatter(kind.hash())
+	return _spatters[kind]
 
 ## A splash of blood: one blot with a ragged rim and drops thrown out of it.
 static func _draw_spatter(luck: int) -> ImageTexture:

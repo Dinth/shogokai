@@ -135,7 +135,7 @@ func _walkers() -> void:
 				var who := stage.events.find(o.get("TargetName%d" % i, ""))
 				if who is Fighter and who.arm == Arms.NONE and not sent.has(who) and message.to_lower().contains("followpath"):
 					sent[who] = who.called
-					who.receive("Script;" + message.get_slice(";", 1) + ";" + message.split(";", true, 2)[2] if message.count(";") > 1 else message, null)
+					who.receive(message, null)
 		var over := 0
 		for i in 80:
 			await _wait(1.0)

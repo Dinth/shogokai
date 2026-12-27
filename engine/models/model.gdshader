@@ -60,7 +60,7 @@ void fragment() {
 	vec4 texel = read_crisp(image, UV);
 	float cover = dot(texture(clouds, (vec2(place.x, -place.z) - cloud_drift * TIME) / cloud_size).rgb, vec3(0.2126, 0.7152, 0.0722));
 	float shadow = mix(1.0, pow(cloud_base + cover, 2.2), cloud_strength);
-	float from_above = 0.78 + 0.22 * normalize(facing).y;
+	float from_above = 0.78 + 0.22 * facing.y / max(length(facing), 0.0001); // never a way without a length: see baked.gdshaderinc on MSAA
 	ALBEDO = texel.rgb * pow(tint.rgb, vec3(2.2)) * shadow * from_above;
 	vec3 marks = vec3(struck(hit_a, way_a), struck(hit_b, way_b), struck(hit_c, way_c));
 	float mark = max(marks.x, max(marks.y, marks.z));

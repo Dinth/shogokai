@@ -68,6 +68,16 @@ func choose(id: int) -> void:
 	elif _state != "fire":
 		_lower()
 
+## What was held when the last level ended is in the hands from the start: the
+## weapon every level begins with is not shown first and then put away. "before"
+## is the one the swap key goes back to.
+func carry_on(id: int, before: int) -> void:
+	if owned.has(id) and id != held:
+		_next = id
+		_raise()
+	if owned.has(before) and before != held:
+		last = before
+
 func step(by: int) -> void:
 	var have := order.filter(func(id: int) -> bool: return owned.has(id))
 	var from := have.find(_next if _next >= 0 else held)

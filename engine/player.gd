@@ -89,6 +89,7 @@ var _dice := RandomNumberGenerator.new() ## the shaking has its own, so it never
 var _blown := 0.0 ## seconds for which a blast's throw is still carrying the body through the air
 var _kick := Vector2.ZERO ## what shots have turned the view by, up and aside, and it has yet to come back from
 var _punch := 0.0 ## metres a heavy gun has thrown the eye back by
+var _skipped := false ## the jump key ended a scene and is still down: that press is not a jump as well
 
 ## Hands the player health, weapons and a display.
 func arm(for_stage: Stage, mech: bool) -> void:
@@ -126,15 +127,18 @@ func hurt(amount: float, _at: Vector3, _by: Node3D) -> void:
 	armour -= soaked
 	_lose(amount - soaked)
 
-func _lose(amount: float) -> void:
+## "quiet" is for harm that comes a little with every step and has its own
+## signs, as drowning has: no flash of the view and no cry for each of them.
+func _lose(amount: float, quiet := false) -> void:
 	health = maxf(health - amount, 0.0)
-	hud.pain(clampf(amount / most * 3.0, 0.08, 0.4))
+	if not quiet:
+		hud.pain(clampf(amount / most * 3.0, 0.08, 0.4))
 	var voice := "SOUNDS/PLAYER/MECH/" if most >= 1000.0 else "SOUNDS/PLAYER/ONFOOT/"
 	if health <= 0.0:
 		stage.sounds.play_any(voice + "DEATH", 2)
 		remove_from_group("hurtable")
 		collision_layer = 0
-	elif _hurt_quiet <= 0.0:
+	elif not quiet and _hurt_quiet <= 0.0:
 		_hurt_quiet = 0.4
 		stage.sounds.play_any(voice + "PAIN", 2, Vector3.INF, -4.0)
 
@@ -192,7 +196,7 @@ func receive(message: String, _from: Node3D) -> void:
 
 ## What goes along to the next level.
 func pack() -> Dictionary:
-	return {"mech": most >= 1000.0, "health": health, "armour": armour, "owned": arsenal.owned.duplicate(), "held": arsenal.held}
+	return {"mech": most >= 1000.0, "health": health, "armour": armour, "owned": arsenal.owned.duplicate(), "held": arsenal.held, "last": arsenal.last}
 
 func unpack(bag: Dictionary) -> void:
 	if bag.is_empty() or bag.mech != (most >= 1000.0):
@@ -200,7 +204,7 @@ func unpack(bag: Dictionary) -> void:
 	health = maxf(bag.health, most * 0.25)
 	armour = bag.armour
 	arsenal.owned = bag.owned.duplicate()
-	arsenal.choose(bag.held)
+	arsenal.carry_on(bag.held, bag.get("last", -1))
 
 func _walk_sounds(delta: float) -> void:
 	var fast := Vector2(velocity.x, velocity.z).length()
@@ -368,26 +372,34 @@ func _update_stance(delta: float) -> void:
 
 func _climb_step(delta: float) -> bool:
 	var rise := Steps.climb(self, delta, STEP)
-	_camera_lag -= rise # the view glides up instead of jumping
+	if rise != 0.0:
+		_camera_lag -= rise # the view glides up instead of jumping
+		_place_camera() # in this step: a step later the eye would have jumped up with the body and back
 	return rise > 0.0
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not (stage and stage.story.watching()):
+		# As far as the mouse itself moved: the other count is in the dots menus
+		# are laid out in, and on a large screen those are stretched.
 		var turn := Settings.turn()
-		rotate_y(-event.relative.x * turn.x)
-		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * turn.y, -1.5, 1.5)
+		rotate_y(-event.screen_relative.x * turn.x)
+		camera.rotation.x = clampf(camera.rotation.x - event.screen_relative.y * turn.y, -1.5, 1.5)
 	elif event is InputEventMouseButton and event.pressed:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if arsenal and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			arsenal.step(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+			if not stage.story.watching():
+				arsenal.step(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 		else:
 			_choose_by(event)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if stage and stage.story.watching() and event.physical_keycode in [KEY_SPACE, KEY_ENTER]:
 			stage.story.skip()
+			_skipped = event.is_action("jump")
 			return
 		if stage and stage.story.asking() and event.physical_keycode in [KEY_1, KEY_2, KEY_3]:
 			stage.story.answer(event.physical_keycode - KEY_0)
+			return
+		if stage and stage.story.watching(): # a scene is watched: no other key does anything
 			return
 		if _choose_by(event):
 			return
@@ -437,9 +449,11 @@ func _feel() -> void:
 	if dry and _liquid and velocity.y < -2.0:
 		stage.sounds.play_any("SOUNDS/PLAYER/SPLASH", 2)
 
-## Height of the body's centre with the eyes just out of the water.
+## Height of the body's centre with the eyes just out of the water. The eyes of
+## the body standing: by those of a crouching one, water that reaches the chest
+## would turn crouching into swimming, swimming stands up, and so on for ever.
 func _floats_at() -> float:
-	return _liquid.top() + AFLOAT * UNIT - camera.position.y
+	return _liquid.top() + (AFLOAT - body.eye) * UNIT
 
 ## Counts the breath down with the eyes under water. A mech carries its own air.
 func _breathe(delta: float) -> void:
@@ -456,19 +470,19 @@ func _breathe(delta: float) -> void:
 		_choke = 1.6
 		hud.pain(0.14) # a pulse, so the way out can still be seen
 		stage.sounds.play("SOUNDS/PLAYER/ONFOOT/CHOKE.WAV")
-	_lose(DROWNING * delta)
+	_lose(DROWNING * delta, true)
 
 func _swim(delta: float, wish: Vector3) -> void:
 	var way := camera.global_basis * wish * SWIM * UNIT * (0.5 if Input.is_action_pressed("walk") else 1.0)
 	var top := _floats_at()
-	if Input.is_action_pressed("jump"):
+	if _jumps():
 		way.y = RISE * UNIT
 	elif Input.is_action_pressed("crouch"):
 		way.y = -DIVE * UNIT
 	elif absf(way.y) < 0.4:
 		way.y = 0.0 if top - global_position.y < 0.08 else maxf(minf(velocity.y, 0.0) - SINK * UNIT * delta, -SINK_MOST * UNIT)
 	velocity = velocity.move_toward(way, body.run * UNIT * 6.0 * delta) + _push * delta
-	if Input.is_action_pressed("jump") and top - global_position.y < 0.1 and is_on_wall():
+	if _jumps() and top - global_position.y < 0.1 and is_on_wall():
 		velocity.y = body.jump * UNIT # out over the edge
 	elif global_position.y + velocity.y * delta > top:
 		velocity.y = minf(velocity.y, maxf(top - global_position.y, 0.0) / delta)
@@ -491,7 +505,7 @@ func _hold_ladder(wish: Vector3) -> bool:
 	into = into.normalized()
 	var along := (global_basis * wish).dot(into)
 	var down := camera.rotation.x < -0.6
-	var up := Input.is_action_pressed("jump") or along > 0.3 and not down
+	var up := _jumps() or along > 0.3 and not down
 	var leaves := along < -0.3 and into.dot(global_basis.z) > 0.0 # turned round and walking off
 	if Input.is_action_just_pressed("jump") and wish != Vector3.ZERO and along < 0.3 and into.dot(global_basis.z) > -0.3:
 		_let_go = 0.35
@@ -520,7 +534,12 @@ func _dodge(into: Vector3) -> void:
 				global_position = beside.origin + Vector3.UP * 0.1
 				return
 
+## True while the jump key is held, unless that press was the one that ended a scene.
+func _jumps() -> bool:
+	return Input.is_action_pressed("jump") and not _skipped
+
 func _physics_process(delta: float) -> void:
+	_skipped = _skipped and Input.is_action_pressed("jump")
 	_update_stance(delta)
 	_camera_lag *= exp(-12.0 * delta)
 	_place_camera()
@@ -567,7 +586,7 @@ func _physics_process(delta: float) -> void:
 	elif grounded or wish != Vector3.ZERO or _push.x == 0.0 and _push.z == 0.0: # wind carries whoever hangs in it
 		flat = flat.move_toward(global_basis * wish * speed, body.run * UNIT * (12.0 if grounded else 3.0) * delta)
 	velocity = Vector3(flat.x, velocity.y - body.gravity * UNIT * delta, flat.z) + _push * delta
-	if grounded and Input.is_action_pressed("jump"):
+	if grounded and _jumps():
 		velocity.y = body.jump * UNIT
 	elif grounded and _climb_step(delta):
 		velocity = Vector3.DOWN * 0.1 # settle on the step, then carry on
@@ -581,3 +600,4 @@ func _physics_process(delta: float) -> void:
 		stage.effects.dust(global_position + Vector3.DOWN * half_height, 1.6 if most >= 1000.0 else 0.6)
 	if grounded and is_on_floor() and before - global_position.y > 0.12:
 		_camera_lag += before - global_position.y # glide down steps too
+		_place_camera()

@@ -1,5 +1,6 @@
 extends SceneTree
 ## Finds real staircases in the user's levels and runs a player up each one.
+## The view must glide up with them: the eye never jumps up a step and back.
 ## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_stairs.gd -- <game folder> <part> <parts> [verbose]
 
 const PER_LEVEL := 6
@@ -54,6 +55,7 @@ func _run() -> void:
 	var worlds := files.list("DAT")
 	var climbed := 0
 	var total := 0
+	var jolts := 0
 	for i in range(args[1].to_int(), worlds.size(), args[2].to_int()):
 		var world := WorldFile.new()
 		if world.parse(files.read(worlds[i])) != OK:
@@ -89,17 +91,26 @@ func _run() -> void:
 				if r.best < r.goal - 0.12:
 					r.frames = f
 				r.best = maxf(r.best, r.player.position.y)
+				var eye: float = r.player.camera.global_position.y
+				var moved: float = eye - r.get("eye", eye)
+				if r.get("moved", 0.0) > 0.1 and moved < -0.05: # up with the body in one step, and back in the next
+					r.jolts = r.get("jolts", 0) + 1
+				r.eye = eye
+				r.moved = moved
 		Input.action_release("move_forward")
 		for r: Dictionary in runs:
 			var good: bool = r.best >= r.goal - 0.12
 			total += 1
 			climbed += int(good)
+			jolts += r.get("jolts", 0)
+			if r.get("jolts", 0) > 0:
+				print("WRONG %s %d steps of %.0f units at %s: the view jolted %d times" % [worlds[i].get_file(), r.steps, r.rise, r.at, r.jolts])
 			if not good or args.size() > 3:
 				print("%s %s %d steps of %.0f units at %s, short by %.2f m, %.1f s" % ["ok  " if good else "STUCK", worlds[i].get_file(), r.steps, r.rise, r.at, maxf(0.0, r.goal - r.best), r.frames / 60.0])
 			r.player.free()
 		level.free()
-	print("CLIMBED ", climbed, " OF ", total)
-	quit(0 if climbed == total else 1)
+	print("CLIMBED ", climbed, " OF ", total, ", THE VIEW JOLTED ", jolts, " TIMES")
+	quit(0 if climbed == total and jolts == 0 else 1)
 
 func _setup(player: Player, facing: Basis, floor_at: Vector3, world: WorldFile) -> float:
 	var kind := "foot"

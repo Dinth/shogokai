@@ -27,6 +27,10 @@ var _made: PackedVector2Array
 var _made_length := 0
 var _made_title := ""
 var _dice := RandomNumberGenerator.new()
+## Scores that were read, by their folder: the next level with the same music,
+## or the same level started again, plays from the first moment.
+static var _read := {}
+static var _guard := Mutex.new()
 
 ## Loads a folder of music in the background and starts it when a mood asks for it.
 func setup(folder: String) -> void:
@@ -52,9 +56,17 @@ static func folder_of(game: String, objects: Array[Dictionary]) -> String:
 	return ""
 
 func _load(folder: String) -> void:
-	var score := Score.new()
-	if score.open(folder):
-		_score = score
+	_guard.lock()
+	var score: Score = _read.get(folder)
+	_guard.unlock()
+	if score == null:
+		score = Score.new()
+		if not score.open(folder):
+			return
+		_guard.lock()
+		_read[folder] = score
+		_guard.unlock()
+	_score = score
 
 func set_mood(level: int) -> void:
 	level = clampi(level, 0, 3)

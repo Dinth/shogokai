@@ -55,8 +55,10 @@ func _physics_process(delta: float) -> void:
 				activate(person)
 				return
 
+## Whoever stands still in a box does not set it off again. Creeping does: the
+## slowest of the bodies creeps at a fifth of a metre a second.
 func _moving(body: CharacterBody3D) -> bool:
-	return body.velocity.length_squared() > 0.3
+	return body.velocity.length_squared() > 0.01
 
 func _holds(body: Node3D, wide: float, tall: float) -> bool:
 	var away := (body.global_position - global_position).abs()

@@ -11,7 +11,8 @@ uniform float shine = 1.0;
 void vertex() {
 	if (facing) {
 		vec3 middle = MODELVIEW_MATRIX[3].xyz;
-		vec2 half_size = steady ? size * -middle.z / PROJECTION_MATRIX[1][1] : size * 0.5;
+		// The engine's own view is drawn upside down inside, so this number is below zero there.
+		vec2 half_size = steady ? size * -middle.z / abs(PROJECTION_MATRIX[1][1]) : size * 0.5;
 		// A little nearer than its lamp, so the lamp itself does not cut it.
 		vec3 nearer = normalize(middle) * min(0.3, length(middle) * 0.2);
 		POSITION = PROJECTION_MATRIX * vec4(middle - nearer + vec3(VERTEX.xy * 2.0 * half_size, 0.0), 1.0);

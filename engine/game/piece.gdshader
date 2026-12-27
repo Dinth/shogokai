@@ -13,6 +13,6 @@ void vertex() {
 }
 
 void fragment() {
-	float lit = 0.58 + 0.42 * dot(normalize(facing), normalize(vec3(0.35, 1.0, 0.25)));
+	float lit = 0.58 + 0.42 * dot(facing / max(length(facing), 0.0001), normalize(vec3(0.35, 1.0, 0.25)));
 	ALBEDO = tone * glow * lit;
 }

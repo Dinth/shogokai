@@ -42,6 +42,6 @@ func _process(_delta: float) -> void:
 		return
 	_camera.basis = follow.get_global_transform_interpolated().basis.orthonormalized()
 	_camera.fov = follow.fov
-	var wanted := Vector2i(follow.get_viewport().get_visible_rect().size)
+	var wanted := Settings.dots(follow.get_viewport())
 	if wanted != size and wanted.x > 0 and wanted.y > 0:
 		size = wanted

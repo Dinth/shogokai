@@ -10,8 +10,6 @@ var gives_way := false ## the person may break off to fight
 var _who: Fighter
 var _stage: Stage
 var _list: Array[PackedStringArray]
-var _limit := 0.0
-var _clock := 0.0
 var _fast := false
 var _aim: Node3D
 var _after := ""
@@ -28,14 +26,16 @@ func _init(who: Fighter, stage: Stage, message: String) -> void:
 	_stage = stage
 	_list = Events.orders(message)
 	var first: PackedStringArray = _list.pop_front()
-	_limit = first[1].to_float()
+	# "Script" is followed by a word or a number. The number is no time after
+	# which the script would end: scripts that wait five seconds on their way
+	# carry a 3, and the squad that is to run the length of 01_AMBUSH carries a
+	# 24. The numbers the levels use (1 2 3 4 8 9 10 11 16 18 24 25 26 40 42) are
+	# sums of a few switches, and what those are the levels do not tell. Only the
+	# word is understood.
 	gives_way = first[1].to_lower().begins_with("inter")
 	_endless = _list.any(func(o: PackedStringArray) -> bool: return o[0] == "animationstate" and o[1].to_lower() == "loop")
 
 func step(delta: float) -> Vector3:
-	_clock += delta
-	if _limit > 0.0 and _clock > _limit:
-		return _finish()
 	if _wait > 0.0:
 		_wait -= delta
 		return Vector3.ZERO
