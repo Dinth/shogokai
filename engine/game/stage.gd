@@ -17,7 +17,8 @@ const SURFACES := ["STONE", "METAL", "WOOD", "GLASS", "ENERGY", "BUILDING", "TER
 const PROPERTIES := {"name": "Name", "weaponid": "WeaponId", "state": "State", "filename": "Filename", "skin": "Skin", "hitpoints": "HitPoints",
 	"armorpoints": "ArmorPoints", "visiblerange": "VisibleRange", "marksmanship": "Marksmanship", "small": "Small", "large": "Large",
 	"deathtriggertarget": "DeathTriggerTarget", "deathtriggermessage": "DeathTriggerMessage", "scale": "Scale", "solid": "Solid",
-	"movetofloor": "MoveToFloor", "candamage": "CanDamage", "maxnumdebris": "MaxNumDebris"}
+	"movetofloor": "MoveToFloor", "candamage": "CanDamage", "maxnumdebris": "MaxNumDebris", "weapontype": "WeaponType", "ammo": "Ammo",
+	"spawnitem": "SpawnItem"}
 const STEADY := 0.36 ## light that people and props get anywhere, measured on the hero's white belt
 const MODEL_LAMP := 0.5 ## strength of lamps for models only, measured on the docked airship
 const FROM_FLOOR := 0.25 ## and how much a bright floor adds
@@ -272,7 +273,6 @@ func make_thing(message: String, at: Vector3, turned := Basis.IDENTITY) -> Node3
 		o["RespawnTime"] = 0.0
 		if kind.ends_with("Powerup"):
 			o["WeaponType"] = float(Arms.named(kind))
-			o["Ammo"] = maxf(Arms.of(int(o["WeaponType"])).get("most", 40) * 0.2, 1.0)
 	else:
 		o.merge({"VisibleRange": 2000.0, "HearingRange": 1000.0, "HitPoints": -1.0, "ArmorPoints": -1.0, "Marksmanship": 3.0})
 	for order in Events.orders(words[1] if words.size() > 1 else ""):
@@ -288,6 +288,10 @@ func make_thing(message: String, at: Vector3, turned := Basis.IDENTITY) -> Node3
 			o[name_of] = value.to_float()
 		else:
 			o[name_of] = value
+	# A crate may name the weapon by number, "WeaponPowerup Ammo 10; WeaponType 14", and say how many rounds lie
+	# with it. Only where it does not say is the number ours.
+	if kind.ends_with("Powerup") and not o.has("Ammo"):
+		o["Ammo"] = maxf(Arms.of(int(o["WeaponType"])).get("most", 40) * 0.2, 1.0)
 	return put(o, at, turned)
 
 ## Puts a weapon in somebody's hand.

@@ -6,6 +6,7 @@ extends RefCounted
 
 const BANNER := "MonolithExport Model File v6"
 const DEFORMS := 4 ## Node flag: the part also changes shape while animating.
+const DEEPEST := 64 ## nodes inside nodes; the game's own models stay far below
 
 class ModelNode:
 	var name: String
@@ -44,6 +45,8 @@ var nodes: Array[ModelNode] = []
 var animations: Array[Motion] = []
 var _d: PackedByteArray
 var _at := 0
+var _end := 0 ## where the section being read ends
+var _short := false ## something was asked for past that end
 
 func parse(data: PackedByteArray) -> Error:
 	_d = data
@@ -54,12 +57,16 @@ func parse(data: PackedByteArray) -> Error:
 		if pos + 6 > data.size():
 			return _fail("section outside the file")
 		_at = pos
+		_end = data.size()
 		var section := _text()
+		if _short or _at + 4 > data.size():
+			return _fail("section outside the file")
 		var next := _d.decode_s32(_at)
 		_at += 4
 		var end := next if next > 0 else data.size()
-		if end > data.size() or end <= pos:
+		if end > data.size() or end <= pos or _at > end:
 			return _fail("bad section size")
+		_end = end
 		match section:
 			"Header":
 				if _text() != BANNER:
@@ -79,10 +86,19 @@ func parse(data: PackedByteArray) -> Error:
 					a.dims = _vec()
 			_:
 				return _fail("unknown section " + section)
+		if _short:
+			return _fail("%s is cut short" % section)
 		if _at != end:
 			return _fail("%s ends at %d instead of %d" % [section, _at, end])
-		pos = next
+		pos = next if next > 0 else -1 # anything else marks the last section
 	_d = PackedByteArray()
+	# What one section says of another must hold, whichever came first.
+	for node in point_node:
+		if node >= nodes.size():
+			return _fail("a point on a node that is not there")
+	for a in animations:
+		if a.places.size() != nodes.size():
+			return _fail("%s was not made for these nodes" % a.name)
 	return OK
 
 func find(name: String) -> Motion:
@@ -111,16 +127,30 @@ func _fail(message: String) -> Error:
 	error = message
 	return ERR_FILE_CORRUPT
 
+## True when so many bytes are left in the section. A file that asks for more
+## is damaged: what is read then is nothing, and parse() gives up after the section.
+func _left(bytes: int) -> bool:
+	if bytes < 0 or _at + bytes > _end:
+		_short = true
+		return false
+	return true
+
 func _text() -> String:
+	if not _left(2) or not _left(2 + _d.decode_u16(_at)):
+		return ""
 	var size := _d.decode_u16(_at)
 	_at += 2 + size
 	return _d.slice(_at - size, _at).get_string_from_ascii()
 
 func _number() -> int:
+	if not _left(4):
+		return 0
 	_at += 4
 	return _d.decode_u32(_at - 4)
 
 func _vec() -> Vector3:
+	if not _left(12):
+		return Vector3.ZERO
 	_at += 12
 	return Vector3(_d.decode_float(_at - 12), _d.decode_float(_at - 8), _d.decode_float(_at - 4))
 
@@ -128,9 +158,9 @@ func _geometry(end: int) -> bool:
 	low = _vec()
 	high = _vec()
 	var levels := _number() # a table for drawing fewer triangles far away
-	_at += (levels + 1) * 2
-	if _at + 4 > end:
+	if _short or not _left((levels + 1) * 2 + 4):
 		return false
+	_at += (levels + 1) * 2
 	var triangles := _number()
 	if _at + triangles * 33 + 8 > end:
 		return false
@@ -153,12 +183,14 @@ func _geometry(end: int) -> bool:
 			return false
 	return true
 
-func _node(parent: int, end: int) -> bool:
-	if _at + 37 > end:
+func _node(parent: int, end: int, depth := 0) -> bool:
+	if _at + 37 > end or depth > DEEPEST:
 		return false
 	_at += 24 # its box
 	var node := ModelNode.new()
 	node.name = _text()
+	if _short or _at + 11 > end: # its number, its flags, two counts
+		return false
 	node.parent = parent
 	var index := _d.decode_u16(_at)
 	node.flags = _d[_at + 2]
@@ -173,7 +205,7 @@ func _node(parent: int, end: int) -> bool:
 		node.soft_vertices.append(_d.decode_u16(_at))
 		_at += 2
 	for i in _number():
-		if not _node(index, end):
+		if not _node(index, end, depth + 1):
 			return false
 	return true
 
@@ -181,9 +213,15 @@ func _animation(end: int) -> bool:
 	for i in _number():
 		var a := Motion.new()
 		a.name = _text()
+		# Its length, its box and its count of key frames; and each key frame it
+		# claims takes room, so a file cannot claim more than it holds.
+		if _short or not _left(32):
+			return false
 		a.seconds = _number() / 1000.0
 		_at += 24
 		var keys := _number()
+		if keys * 30 > end - _at:
+			return false
 		for k in keys:
 			if _at + 30 > end:
 				return false
@@ -191,6 +229,8 @@ func _animation(end: int) -> bool:
 			var from := _vec()
 			a.boxes.append(AABB(from, _vec() - from))
 			a.cues.append(_text())
+			if _short:
+				return false
 		for n in nodes:
 			var soft := n.soft_vertices.size()
 			if _at + keys * (28 + soft * 3) + 24 > end:

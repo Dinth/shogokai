@@ -4,8 +4,10 @@ extends CharacterBody3D
 ## or hears an enemy, then shoots, sidesteps, hunts, and finally falls.
 
 const UNIT := LevelBuilder.UNIT
-const BAD := ["CMC", "CRONIAN", "FALLEN", "UCA_BAD", "STRAGGLER", "ROGUE", "Gabriel", "Baku", "Samantha"]
-const GOOD := ["UCA", "SHOGO"]
+## Shogo's own soldiers and mechs are the player's enemies wherever a level has them: the game's own texts say
+## "Shogo troopers are storming the place" and set the task "Defeat Shogo".
+const BAD := ["CMC", "CRONIAN", "FALLEN", "UCA_BAD", "STRAGGLER", "ROGUE", "SHOGO", "Gabriel", "Baku", "Samantha"]
+const GOOD := ["UCA"]
 ## Strength when the level file leaves it to the game. A trooper falls to the
 ## fourth or fifth pistol hit, as in the original; the rest is scaled from that.
 const STRENGTH := {"Trooper": 80.0, "Officer": 90.0, "ShockTrooper": 130.0, "EliteTrooper": 110.0, "EliteShockTrooper": 170.0,
@@ -28,10 +30,16 @@ const COOLED := 1.2 ## seconds after which a hit glows no more; on the dead a ma
 ## Who is given this sight or more, in level units, ten times the usual, is meant to watch the whole place and
 ## sees all round. Gabriel stands with his back to where the player comes in; everybody else sees what is before them.
 const WATCHFUL := 10000.0
-## What a full-size mech's weapon does to the player on foot, against what it does to another mech. Samantha in
+## What a mech's weapon does to the player on foot, against what it does to another mech. Samantha in
 ## 27_NEW_MCA and the Ordog in 35_COMMAND fire at somebody a tenth as strong as what their weapons are made for:
-## at full strength her second hit killed. ShogoKai's own number, like the weapons' harm.
+## at full strength her second hit killed. So does the tank in the yard of 12_COMM3, whose shell killed outright
+## through full health and armour. ShogoKai's own number, like the weapons' harm.
 const GIANT_HARM := 0.35
+## What a body a fifth the size counts for in a fight among mechs. A small tank's shell did to a mech what a mech's
+## own did, and the tank took as many hits as a mech: the three in 01_AMBUSH were worth more than the level's two
+## enemy mechs. Its shots do this much to whoever is full size, and a full-size shot does as much more to it.
+## ShogoKai's own number.
+const SMALL_COUNTS := 0.5
 ## With "Better weapon feel". A hit rocks the body the way the shot flew: LEAN radians and STEP of half its height
 ## at the most, gone again in a third of a second. The shot that kills sends it SHOVE metres a second that way.
 const LEAN := 0.16
@@ -512,9 +520,29 @@ func push(way: Vector3, speed: float) -> void:
 		_stagger = 0.4
 		_act("general_body")
 
+## True when this is a small body and "who" a full-size one beside it: a mech, the player's or another.
+func _towers(who: Node3D) -> bool:
+	return _size < 1.0 and (who is Player and _stage.mechs or who is Fighter and who._size >= 1.0)
+
+## True for somebody a mech treads down: a person on foot beside it, still alive.
+func underfoot() -> bool:
+	return _size < 1.0 and not machine and mood != Mood.DEAD
+
+## Trodden down by a mech. Nobody a fifth its size lives through that.
+func crushed(by: Node3D) -> void:
+	if mood == Mood.DEAD:
+		return
+	_stage.sounds.play_any("SOUNDS/SPECIALFX/GIBS/HUMAN/GIB_", 5, global_position, 2.0)
+	if Settings.values.get("impacts", true):
+		for way: Vector3 in [Vector3.DOWN, global_basis.x + Vector3.DOWN, -global_basis.x + Vector3.DOWN]:
+			_stage.effects.spatter(global_position + Vector3.UP * 0.3, way)
+	hurt((health + armour) * 2.0 + 1.0, global_position, by)
+
 func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	if mood == Mood.DEAD:
 		return
+	if _towers(by):
+		amount /= SMALL_COUNTS
 	if Settings.values.get("impacts", true):
 		create_tween().tween_method(_flash, 0.35, 0.0, 0.14)
 	var soaked := minf(armour, amount * 0.5)
@@ -611,6 +639,10 @@ func _die(at: Vector3) -> void:
 		_gun.visible = false
 		if Arms.of(arm).kind != "blade" and _size == 1.0:
 			_stage.drop(arm, global_position + (global_position - at).normalized() * Vector3(0.5, 0.0, 0.5))
+	# What the level says it leaves: first aid, armour, and twice the man who sat in the mech, on whose death the
+	# last level's end hangs.
+	if str(_o.get("SpawnItem", "")).strip_edges() != "":
+		_stage.make_thing(_o["SpawnItem"], global_position, Basis(Vector3.UP, global_rotation.y))
 
 func _look_around() -> void:
 	var nearest := INF
@@ -856,8 +888,10 @@ func _shoot() -> void:
 		wise.fired()
 	shots += 1
 	var harm := 0.5
-	if _size > 1.0 and not _stage.mechs and target is Player:
+	if not _stage.mechs and target is Player and (_size > 1.0 or Arms.of(arm).get("mech", false)):
 		harm *= GIANT_HARM
+	elif _towers(target):
+		harm *= SMALL_COUNTS
 	_stage.fire(arm, start, (target.global_position - start).normalized(), from + way * 0.4 * _size, self, harm, _aim)
 
 ## How far apart the middles of this body and another are when the two touch.
@@ -1037,7 +1071,9 @@ func released(aim: Node3D, state: String) -> void:
 	if state in ["idle", "aggressive", "defensive"]:
 		calm = state == "idle"
 	var foe: Node3D = aim if aim else _stage.player()
-	if state == "panicked":
+	# "Retreating" is asked of one man in the whole game, by a trigger called "panic": the pilot who climbs out of
+	# the last mech of 37_GABRIEL, whom the player is then told to stomp on. He runs.
+	if state in ["panicked", "retreating"]:
 		_panic(foe)
 		return
 	if aim and state == "aggressive" and arm != Arms.NONE:

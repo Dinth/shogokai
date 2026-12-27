@@ -27,10 +27,13 @@ build() {
 	if [ "$(uname)" = Darwin ]; then
 		home=$work
 	fi
+	# The program from the build before goes first: if this one fails without
+	# saying so, nothing old is left to be taken for new.
+	rm -f "$project/build/$2"
 	HOME=$home XDG_DATA_HOME=$work XDG_CONFIG_HOME=$work XDG_CACHE_HOME=$work \
 		"$godot" --headless --path "$project" --export-release "$1" "build/$2" 2>&1 | tee "$work/log"
 	# Godot reports success even when a part of the program is missing.
-	if grep -q "ERROR" "$work/log"; then
+	if grep -q "ERROR" "$work/log" || [ ! -s "$project/build/$2" ]; then
 		echo "Building for $1 failed" >&2
 		exit 1
 	fi

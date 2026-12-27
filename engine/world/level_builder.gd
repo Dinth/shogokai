@@ -48,6 +48,8 @@ var _moving_rooms: Array[AABB] = [] ## the space each lift, door and fan passes 
 var sky_window := ShaderMaterial.new() ## for surfaces that show the sky
 var air: Environment
 var use_original_sky := true
+## Set before build(): the pictures as the game's files hold them, whatever "Enlarged textures" says.
+var small_pictures := false
 ## The level files ask for thick haze, but the original as sold today shows none.
 var level_fog := false
 var _sky_color := Color.BLACK
@@ -132,6 +134,8 @@ func open_above(place: Vector3) -> bool:
 func build(world: WorldFile, files: GameFiles, level: String) -> void:
 	stats.repairs = Repairs.apply(level, world.objects)
 	materials = MaterialLibrary.new(files)
+	if small_pictures:
+		materials.enlarging = false
 	_shell = world.models[0]
 	_light = LightSheet.new(world)
 	materials.light_sheet = _light.texture

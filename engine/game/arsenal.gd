@@ -26,17 +26,22 @@ var _swing := 0
 var _was_held := false
 var _sway := Vector2.ZERO
 var _tips: Array = []
+var _skin: ShaderMaterial ## the material of the skin, which the weapon in view draws with a copy of
 var _lit := Color.BLACK ## the flash of a shot on the gun itself
 var _lit_for := 0.0
 var _idle := 0.0 ## when the hands next move by themselves
 var jolt := 0.0 ## how far a shot has thrown the weapon back, 1 at most
 var bloom := 0.0 ## how far firing has opened the aim point, 1 at most
 
+## Rounds a mech sets out with. 01_AMBUSH has nothing to pick up and takes sixty good hits; the level files'
+## own pickups hold 100 and 200. ShogoKai's own number.
+const MECH_ROUNDS := 200
+
 func setup(stage: Stage, player: CharacterBody3D, mech: bool) -> void:
 	_stage = stage
 	_player = player
 	order = MECH_ORDER if mech else FOOT_ORDER
-	owned = {10: -1, 0: 50} if mech else {20: -1, 13: 50}
+	owned = {10: -1, 0: MECH_ROUNDS} if mech else {20: -1, 13: 50}
 	choose(0 if mech else 13)
 
 func give_all() -> void:
@@ -101,7 +106,8 @@ func _raise() -> void:
 		_state = "ready"
 		return
 	view.body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	view.body.material_override = view.body.material_override.duplicate()
+	_skin = view.body.material_override
+	view.body.material_override = _skin.duplicate()
 	view.body.material_override.set_shader_parameter("in_hand", true)
 	add_child(view)
 	var at: Vector3 = Arms.of(held).get("at", Vector3(1.0, -2.5, 6.0))
@@ -112,6 +118,15 @@ func _raise() -> void:
 	_state = "raise"
 	_clock = 0.0
 	_length = view.length("select")
+
+## Gives the weapon in view the pictures its skin has by now. It draws with a
+## copy of the skin's material, which a change to the skin does not reach: a
+## skin enlarged while the level loaded would stay small in the hand.
+func redress() -> void:
+	if view == null or _skin == null:
+		return
+	for part in MaterialLibrary.DRESS:
+		(view.body.material_override as ShaderMaterial).set_shader_parameter(part, _skin.get_shader_parameter(part))
 
 func _on_cue(text: String) -> void:
 	if text.begins_with("SOUND_KEY "):

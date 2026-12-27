@@ -3,6 +3,9 @@ extends RefCounted
 ## Layered file lookup. Layers mounted later win, so mods override base data.
 
 var _layers: Array = []
+## What somebody worked out from a file and wants to keep for as long as these
+## files are open, under a name of its own choosing: see Enlarger.name_in.
+var memo := {}
 
 func mount_archive(path: String) -> Error:
 	var archive := RezArchive.new()

@@ -352,27 +352,35 @@ func _enlarged_row() -> void:
 	button.name = "enlarged"
 	button.custom_minimum_size.x = 130.0
 	button.add_theme_font_size_override("font_size", 19)
-	button.text = "On" if Settings.values.enlarged else "Off"
+	# The switch shows what is so, not what was once chosen: with the program
+	# and its pictures gone from the folder it reads "Off", and switching it on
+	# asks as it did the first time.
+	button.text = "On" if Enlarger.on() else "Off"
 	button.pressed.connect(func() -> void:
-		if not Settings.values.enlarged and not Enlarger.installed():
+		var now := Enlarger.on()
+		if not now and not Enlarger.installed():
 			if Enlarger.kept() == 0:
 				go("enlarge")
 				return
 			if not Enlarger.complete(): # as far as is known: the page looks, and comes back here if all is there
 				go("partly" if files == null or Enlarger.found.get("folder", "") == Enlarger.folder() else "kept")
 				return
-		Settings.put("enlarged", not Settings.values.enlarged)
-		button.text = "On" if Settings.values.enlarged else "Off")
+		Settings.put("enlarged", not now)
+		button.text = "On" if Enlarger.on() else "Off")
 	_row("Enlarged textures").add_child(button)
 	_words("A neural network draws the pictures on walls, floors, people, mechs and weapons four times as large, with detail the small ones only hint at. It needs a separate program, fetched once if you agree; pictures that are in its folder already are used without it. Every level loads longer the first time it is visited, while its pictures are enlarged; after that they are kept. Counts from the next start of a level.", 15, EDGE)
 	if Enlarger.installed():
 		_words("The program is in place, with %d enlarged pictures, in %s" % [Enlarger.kept(), Enlarger.folder()], 15, EDGE)
+		if Enlarger.out_of_order:
+			_words("The program stopped before it was done, so it is left alone for now: pictures still missing stay small. It is tried again when the game is next started.", 15, Color.WHITE)
 		_button("Remove the program and its pictures", go.bind("unenlarge")).add_theme_font_size_override("font_size", 19)
 	elif Enlarger.kept() > 0:
 		var rest := "Every picture the levels are built from is among them." if Enlarger.complete() else "A picture that has none stays small."
 		_words("No program is in place: the %d enlarged pictures in %s are used as they are. %s" % [Enlarger.kept(), Enlarger.folder(), rest], 15, EDGE)
 		_button("Download the program", go.bind("enlarge")).add_theme_font_size_override("font_size", 19)
 		_button("Remove the pictures", go.bind("unenlarge")).add_theme_font_size_override("font_size", 19)
+	elif Settings.values.enlarged:
+		_words("It was switched on, but neither the program nor any of its pictures is in %s now." % Enlarger.folder(), 15, Color.WHITE)
 
 ## Large pictures lie in the folder and no program does. They may be all the
 ## levels need: this looks, and switches on at once if so.
@@ -425,10 +433,17 @@ func _enlarge_page() -> void:
 		_gap(14.0)
 		_button("Back", back)
 		return
+	var into := Enlarger.destination() # found by trying, so that it is where things then go
+	if into == "":
+		_words(Enlarger.CANNOT_WRITE, 20)
+		_words(Enlarger.folder(), 16, EDGE)
+		_gap(14.0)
+		_button("Back", back)
+		return
 	_words("Real-ESRGAN, a free program by Xintao Wang and others, is not part of ShogoKai. It will be downloaded from its makers' page, %d MB:" % roundi(pack.bytes / 1e6), 19)
 	_words(Enlarger.ABOUT, 16, EDGE)
 	_words("It goes into this folder, with the pictures it makes (in time about 500 MB):", 19)
-	_words(Enlarger.folder(), 16, EDGE)
+	_words(into, 16, EDGE)
 	_gap(8.0)
 	_words("Loading screens will be longer. The first time a level loads, its pictures are enlarged: about a minute with a fast graphics card, several with a slow one. Later visits load almost as before.", 19, Color.WHITE)
 	_words("It needs a graphics card with Vulkan and plenty of memory. You can switch it off or remove it here at any time.", 19)
@@ -475,9 +490,11 @@ func _unenlarge_page() -> void:
 
 ## What the original never did in a fight. Each changes how the game plays.
 func _gameplay_page() -> void:
-	_title("GAMEPLAY CHANGES", "What the original never did in a fight, and one thing it did.")
+	_title("GAMEPLAY CHANGES", "What the original never did in a fight, and three things it did.")
 	_button("Back", back)
 	_begin_list()
+	_pick("Difficulty", "difficulty", Settings.DIFFICULTY)
+	_words("As in the original, which asked before a new game. It decides how hard an enemy's hit lands on you: on Easy six tenths of what it does on Normal, on Hard one and four tenths, on Madness twice. These numbers are ShogoKai's own.", 15, EDGE)
 	_switch("Hit location", "hit_places")
 	_words("A shot to the head hurts twice as much and one to an arm or a leg less, and the body gives way where it was hit. Mechs take half as much again to the head. A blast hurts as before.", 15, EDGE)
 	_switch("Explosion force", "blast_force")
@@ -488,6 +505,8 @@ func _gameplay_page() -> void:
 	_words("A shot kicks the view up a little and the weapon back, heavy weapons more, and the view settles where it was. Your own bullets leave a streak, the aim point opens while you fire, and no two shots sound quite alike. Four ticks round the aim point and a soft click tell that a shot of yours hurt somebody, red and louder when it was the last one. A body rocks back from a hit, the shot that kills shoves it along the ground, and a mech's heaviest guns throw the view back for a moment.", 15, EDGE)
 	_switch("Critical hits", "critical_hits")
 	_words("As in the original: now and then a hit of yours on an enemy strikes three times as hard, with a violet burst, and gives back a tenth of your health. Enemies can do it to you, less often and only twice as hard. How often and how hard are ShogoKai's own numbers.", 15, EDGE)
+	_switch("Mechs tread down infantry", "trample")
+	_words("As in the original: in a mech you walk over soldiers and anybody else on foot, and they do not live through it. Off, your mech climbs over them as over a stone and they live. Tanks and trucks are never trodden down.", 15, EDGE)
 
 func _row(text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()

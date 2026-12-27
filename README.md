@@ -59,7 +59,10 @@ A game started from the menu is saved at the start of each level, with the healt
 weapons and story choices the player came with. Continue goes back to the newest
 level, Levels reached to any of them. There is no saving in the middle of a level yet.
 Settings and progress are kept in Godot's own folder for the user, never in the game
-folder. The look of the menus is ShogoKai's own.
+folder. Settings are saved when a page of the menu is left and when the window is
+closed. A progress file that cannot be read is never written over: it is first put
+aside under its own name with `.unreadable` added. The look of the menus is ShogoKai's
+own.
 
 Levels use the sky stored in the user's own data. Add `--sky=generated` for the
 engine's generated clouds instead.
@@ -108,7 +111,8 @@ fighting. The format was learned from the files alone and every note finds its
 instrument, but the original could not be heard for comparison: the loudness, the
 fading of notes, the order of the sections and changing mood at the next bar are
 ShogoKai's own. A few volume curves inside the styles are left out. `--music=0` turns
-it off, `--music=100` is the loudest; without it the volume in the settings counts.
+it off, `--music=100` is the loudest, for that run only; without it the volume in the
+settings counts, and that is what stays saved.
 
 A few mistakes in the original's own levels are put right while loading. They are
 listed, with the reason for each, in `engine/world/repairs.gd`. A few faults of its
@@ -173,6 +177,14 @@ Vulkan; the ready-made program for Linux is built for Ubuntu and does not run on
 system. The same page of the settings removes the program and its pictures again. The
 enlarged pictures are made on your computer from your own game files and stay there.
 
+After the download the program is tried on one picture and must give back a picture
+that shows the same: with a graphics card it cannot use it may run and draw black. A
+program that hangs or breaks off while a level loads is stopped and then left alone
+until the game is started anew, so that no later loading screen waits for it again;
+the pictures it did not make stay small and none is given up. Closing the game stops
+it too and clears its unfinished work away. The switch shows what is so: with the
+program and its pictures gone from the folder it reads "Off".
+
 Pictures that lie in that folder already are used without the program: a folder made
 on another computer and copied over, `kept` and `needs.txt` in it, is enough. Switching
 on then downloads nothing. The game looks through its levels first, which takes a
@@ -193,8 +205,8 @@ A city that stands on a slab among walls of sky, as the spires of level 34 do, h
 mist round the feet of its buildings, in the colour of the ground painted on that sky;
 without it they end in mid-air. It belongs to "Distance haze and mist".
 
-Five changes to how a fight goes have a page too, "Gameplay changes", and can each be
-switched off. "Hit location": a shot to the head hurts twice as
+What changes how a fight goes has a page too, "Gameplay changes": five things the
+original never did and three it did, each with a switch. "Hit location": a shot to the head hurts twice as
 much (half as much again on a machine), one to an arm or a leg less, and the body
 flinches where it was hit. "Explosion force": a blast throws the player, enemies, the
 dead, dropped weapons and loose pieces away from it, heavy machines less. "Enemy AI":
@@ -213,14 +225,33 @@ four ticks round the aim point and a short click, made by the program, tell that
 of the player's hurt somebody, red and a lower double click when it was the last one;
 a body rocks back from a hit and comes upright again, the shot that kills shoves it a
 little way along the ground, and a mech's two heaviest guns throw the view back for a
-moment. "Critical hits" is the one thing on that page the original had: now and then a
+moment. "Critical hits" is one of the things on that page the original had: now and then a
 hit of the player's on an enemy strikes three times as hard, with the original's own
 sound and its line "CRITICAL HIT!" and a violet burst, and gives a tenth of full health
 back. A load of shot is lucky or not as a whole. Enemies can do the same to the player,
 less often and twice as hard, never enough to kill somebody whole and armoured with one
 hit. The original's own chances and amounts are not written down in its manual, so one
 pull in twenty-five for the player and three in two hundred for an enemy are
-ShogoKai's numbers.
+ShogoKai's numbers. "Difficulty" has the original's four steps, which its own menu
+texts name: Easy, Normal, Hard and Madness. What each did there is not written down
+anywhere, so here it decides one thing, how hard an enemy's hit lands on the player:
+six tenths of Normal on Easy, one and four tenths on Hard, twice on Madness. "Mechs
+tread down infantry": a mech that walks into somebody on foot, who is a fifth its size,
+treads them down, as one of the original's own orders has it ("Stomp on that little
+maggot"); switched off, the mech climbs over them as over a stone and they live. Tanks
+and trucks are never trodden down.
+
+Beside a mech, a soldier, a small tank or a truck is a fifth its size, and the fights
+of the first level showed that ShogoKai counted them as mechs: a small tank's shell
+took a seventh of a whole mech's health and armour, and the tank stood as many hits as
+a mech. Now whatever is small does half its weapon's harm to whoever is full size and
+takes twice the harm of a full-size shot; between two small bodies, and between two
+mechs, nothing changed. A Juggernaut's shell bursts over 2 metres instead of 6, as
+those who played the original describe it: hard where it lands, with next to no splash.
+A mech sets out with 200 pulse rounds instead of 50 and a pulse rifle comes with 100:
+the level files' own pulse pickups hold 100 and 200, and the first level, which has
+nothing to pick up, took more good hits than there were rounds. All of this holds
+whatever the switches say.
 
 Three of the bosses were not as their levels mean them, through ShogoKai's own
 defaults, and are put right whatever the switches say. Gabriel, who stands with his
@@ -229,6 +260,25 @@ sight sees all round. Samantha in level 05, whose health the level leaves to the
 is as strong as in her two mech fights and no longer falls to the first shot. And a
 full-size mech firing at the player on foot, as Samantha does in level 27, does a good
 third of what its weapon does to another mech, which leaves time to reach cover.
+
+Then every level was fought through by a player made of code, against the level's own
+enemies in the groups they stand in and with its own supplies, and five more things
+turned out not to be as the levels mean them. They are put right whatever the switches
+say. Shogo's own soldiers and mechs are the player's enemies, not friends: the game's
+texts say "Shogo troopers are storming the place" and set the task "Defeat Shogo", and
+as friends they left levels 26, 27 and 30 with next to nobody to fight. Whoever falls
+leaves what the level says they leave, first aid or armour for some sixty of them, and
+in both last levels the man who sat in the mech: the ending hangs on his death, so
+neither could be reached. In the last level of the mech's way he has no weapon and runs,
+as its trigger "panic" tells him, and the player is told to stomp on him. A crate that
+names its weapon by number holds that weapon, and every crate the rounds it says; the
+depot of level 15 alone has twenty-one that were empty. The mech's weapons wait with the
+mech while the player is on foot, and the other way round: Baku waits twice where no
+weapon lies, in the dock of level 28 and on the lift of level 36. Health and armour go
+along only from a level to the next in the same body, and whoever changes body starts
+whole. And a mech's weapon on a full-size tank, as in the yard of level 12, does to the
+player on foot the same good third, where one shell killed through full health and
+armour.
 
 The opening scenes were compared with films of the original: how long each lasts, its
 camera's way, who the player is and when people move. A mech takes 1.6 seconds
@@ -262,9 +312,14 @@ models, windows onto the sky, and things that ride along; `check_menu.gd` walks 
 every page of the menus, a pause, and saved progress; `check_graphics.gd` tries the
 graphical improvements with each switch on and off; `check_gameplay.gd` does the same
 for hit location, explosion force, the enemies' tactics, the new weapon keys, weapon
-feel and critical hits, and checks what was put right for the bosses;
-`check_enlarged.gd` tries the enlarged textures with a stand-in for the program they
-need, so it downloads nothing, and then without any program; `check_review.gd` holds
+feel and critical hits, checks what was put right for the bosses, then what a mech
+meets that is a fifth its size, the difficulty and who is trodden down, and in its
+last part what the levels count on: Shogo's side, what the fallen leave, both
+endings, crates, and the weapons that wait with their body; `check_enlarged.gd` tries the enlarged textures with a stand-in for the program
+they need, so it downloads nothing, then with a stand-in that really runs and hangs,
+breaks off or draws black, and then without any program; `check_files.gd` gives the
+readers of models, PCX pictures and music the game's own files cut short and with
+bytes changed, in memory only, and checks what is saved between games; `check_review.gd` holds
 what a review of the code put right, from a drawbridge that closes to sparks that are
 cleared away, and in its last part the first level's squad, a script that is broken
 into and taken up again, and what is made once and kept from level to level.

@@ -10,6 +10,10 @@ static func decode(data: PackedByteArray) -> Image:
 	var stride := data.decode_u16(66)
 	var colours := data.size() - 768
 	var at := 128
+	# A damaged header may claim any size. Two bytes of the file give 63 dots at
+	# most, so a picture cannot be larger than its file allows.
+	if wide < 1 or high < 1 or wide > Image.MAX_WIDTH or high > Image.MAX_HEIGHT or wide * high > (colours - at) * 32:
+		return null
 	var picture := Image.create_empty(wide, high, false, Image.FORMAT_RGBA8)
 	for y in high:
 		var x := 0

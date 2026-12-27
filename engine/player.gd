@@ -6,6 +6,7 @@ extends CharacterBody3D
 const LOOK := 0.0022
 const UNIT := LevelBuilder.UNIT
 const STEP := 34.0 * UNIT ## tallest step that can be walked up
+const TREAD := 0.1 ## metres beyond a mech's own body within which it treads somebody down
 const KEYS := {
 	"move_forward": [KEY_W, KEY_UP], "move_back": [KEY_S, KEY_DOWN],
 	"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT],
@@ -120,9 +121,11 @@ func arm(for_stage: Stage, mech: bool) -> void:
 	stage.ready_effects(global_position + Vector3.DOWN * 30.0)
 
 ## Damage is shared between body and armour, as in the original.
-func hurt(amount: float, _at: Vector3, _by: Node3D) -> void:
+func hurt(amount: float, _at: Vector3, by: Node3D) -> void:
 	if health <= 0.0 or stage.story.watching(): # nobody is hurt while they cannot act
 		return
+	if by is Fighter: # as hard as the player chose the game to be
+		amount *= Settings.hits()
 	var soaked := minf(armour, amount * 0.5)
 	armour -= soaked
 	_lose(amount - soaked)
@@ -198,13 +201,54 @@ func receive(message: String, _from: Node3D) -> void:
 func pack() -> Dictionary:
 	return {"mech": most >= 1000.0, "health": health, "armour": armour, "owned": arsenal.owned.duplicate(), "held": arsenal.held, "last": arsenal.last}
 
-func unpack(bag: Dictionary) -> void:
-	if bag.is_empty() or bag.mech != (most >= 1000.0):
+## "bag" is what came out of the last level. "left" is what each body had when it was last used, by "mech" and
+## "foot": the mech's weapons are still the mech's after a walk through a base, and the other way round. Levels
+## count on it: Baku waits on the lift of 36_ELEVATOR, where no weapon lies, and nothing but two guns lies in the
+## last level of all. Only weapons and rounds wait like that; whoever changes body starts whole.
+func unpack(bag: Dictionary, left := {}) -> void:
+	var mech := most >= 1000.0
+	if not bag.is_empty() and bag.mech == mech:
+		health = maxf(bag.health, most * 0.25)
+		armour = bag.armour
+		arsenal.owned = bag.owned.duplicate()
+		arsenal.carry_on(bag.held, bag.get("last", -1))
 		return
-	health = maxf(bag.health, most * 0.25)
-	armour = bag.armour
-	arsenal.owned = bag.owned.duplicate()
-	arsenal.carry_on(bag.held, bag.get("last", -1))
+	var mine: Dictionary = left.get("mech" if mech else "foot", {})
+	if mine.is_empty():
+		return
+	var start: Dictionary = arsenal.owned.duplicate() # a fresh body is not handed fewer rounds than it starts with
+	arsenal.owned = mine.owned.duplicate()
+	for id: int in start:
+		if start[id] > 0:
+			arsenal.owned[id] = maxi(arsenal.owned.get(id, 0), start[id])
+	arsenal.carry_on(mine.held, mine.get("last", -1))
+
+## A mech treads down the people on foot in its way, who are a fifth its size, if the player wants that. The
+## original's own orders speak of it: "Stomp on that little maggot". Without it the mech climbs over them as over
+## a stone and they live. It is done before the step, so that nobody is first climbed.
+func _trample(delta: float) -> void:
+	if not stage.mechs or not Settings.values.get("trample", true):
+		return
+	var flat := Vector3(velocity.x, 0.0, velocity.z)
+	var falls := velocity.y < -1.0 and not is_on_floor()
+	if flat.length() < 0.5 and not falls: # who stands still treads on nobody
+		return
+	var feet := global_position.y - half_height
+	for one: Node in get_tree().get_nodes_in_group("people"):
+		var who := one as Fighter
+		if who == null or not who.underfoot():
+			continue
+		var top: float = who.global_position.y + who.half.y
+		if who.global_position.y - who.half.y > feet + half_height or top < feet - TREAD + minf(velocity.y, 0.0) * delta: # not about its legs
+			continue
+		var gap := who.global_position - global_position
+		gap.y = 0.0
+		var reach: float = _shape.radius + maxf(who.half.x, who.half.z) + TREAD + flat.length() * delta
+		if gap.length() >= reach or not (falls or gap.length() < _shape.radius or flat.dot(gap) > 0.0):
+			continue
+		var level := Vector3(global_position.x, who.global_position.y, global_position.z)
+		if stage.ray(level, who.global_position, self, Stage.WORLD).is_empty(): # not through a wall or a rail
+			who.crushed(self)
 
 func _walk_sounds(delta: float) -> void:
 	var fast := Vector2(velocity.x, velocity.z).length()
@@ -586,6 +630,8 @@ func _physics_process(delta: float) -> void:
 	elif grounded or wish != Vector3.ZERO or _push.x == 0.0 and _push.z == 0.0: # wind carries whoever hangs in it
 		flat = flat.move_toward(global_basis * wish * speed, body.run * UNIT * (12.0 if grounded else 3.0) * delta)
 	velocity = Vector3(flat.x, velocity.y - body.gravity * UNIT * delta, flat.z) + _push * delta
+	if stage:
+		_trample(delta)
 	if grounded and _jumps():
 		velocity.y = body.jump * UNIT
 	elif grounded and _climb_step(delta):

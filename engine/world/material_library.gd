@@ -225,9 +225,10 @@ func _make(path: String, look: int, effect: String, args: String, in_sky := fals
 	else:
 		var texture := _picture(path, in_sky)
 		m.albedo_texture = texture
-		m.normal_enabled = true
-		m.normal_scale = 1.0
-		m.normal_texture = _relief_of(path)
+		if not in_sky: # the sky is drawn without relief, so none is worked out for it
+			m.normal_enabled = true
+			m.normal_scale = 1.0
+			m.normal_texture = _relief_of(path)
 		if look & WorldFile.SURFACE_BRIGHT:
 			m.emission_enabled = true
 			m.emission_texture = texture
@@ -358,6 +359,10 @@ func _place_in_light(m: ShaderMaterial) -> void:
 		m.set_shader_parameter("cloud_size", cover.get_width() * outdoor.size)
 		m.set_shader_parameter("cloud_drift", outdoor.drift)
 
+## What a model's material shows of its skin. Whoever draws with a copy of
+## such a material passes these on when the skin changes, see Arsenal.redress.
+const DRESS: PackedStringArray = ["image", "relief", "glow_map"]
+
 func _dress(m: ShaderMaterial, path: String) -> void:
 	m.set_shader_parameter("image", _picture(path, false))
 	m.set_shader_parameter("relief", _relief_of(path))
@@ -367,7 +372,7 @@ func _dress(m: ShaderMaterial, path: String) -> void:
 ## pictures, once those are made. Done behind the loading screen.
 func refresh() -> void:
 	for path: String in plain.keys():
-		var large := Enlarger.has(_files.read(_source(path)))
+		var large := Enlarger.keeps(_files, _source(path))
 		var key := "model|" + path.replace("\\", "/").to_upper()
 		if not large:
 			continue
@@ -417,8 +422,9 @@ func _shown(path: String) -> Image:
 		return image
 	if _just_shown[0] == path:
 		return _just_shown[1]
-	var data := _files.read(_source(path))
-	var large := Enlarger.fetch(data)
+	var source := _source(path)
+	var data := _files.read(source)
+	var large := Enlarger.fetch(data, false, Enlarger.name_in(_files, source))
 	if large == null and Enlarger.worth(data):
 		plain[path] = true
 	_just_shown = [path, large if large else image]
@@ -476,7 +482,7 @@ func _glow(path: String) -> ImageTexture:
 	var key := "glow|" + path.to_upper()
 	if not _drawn_as.has(key):
 		var data := _files.read(path)
-		var glow := Enlarger.fetch(data, true) if enlarging else null
+		var glow := Enlarger.fetch(data, true, Enlarger.name_in(_files, path)) if enlarging else null
 		if glow == null:
 			glow = DtxTexture.decode_glow(data)
 		if glow:

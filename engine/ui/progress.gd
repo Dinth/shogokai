@@ -7,7 +7,15 @@ static var place := "user://progress.cfg" ## tests use their own file
 ## Keeps the state at the start of a level and marks it as the newest.
 static func keep(journey: Dictionary, title: String) -> void:
 	var file := ConfigFile.new()
-	file.load(place)
+	if file.load(place) != OK and FileAccess.file_exists(place):
+		# Something is there and cannot be read. Writing over it would leave this
+		# level alone in it, so it is first put aside for whoever can mend it;
+		# and if that cannot be done either, nothing is written.
+		var aside := ProjectSettings.globalize_path(place) + ".unreadable"
+		if DirAccess.copy_absolute(ProjectSettings.globalize_path(place), aside) != OK:
+			push_warning("Progress could not be read, so it is not saved over")
+			return
+		push_warning("Progress could not be read; what was there is kept as " + aside)
 	var id: String = journey.level
 	file.set_value("game", "newest", id)
 	file.set_value(id, "journey", journey)

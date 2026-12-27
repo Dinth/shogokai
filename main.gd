@@ -46,8 +46,8 @@ func _ready() -> void:
 	if home or not (journey.has("level") or options.has("level") or options.has("shots")):
 		await _open_menu(files)
 		return
-	if options.has("music"):
-		Settings.put("music", clampf(options.music.to_float(), 0.0, 100.0))
+	if options.has("music"): # for this run: what the player chose stays in the file
+		Settings.lend("music", clampf(options.music.to_float(), 0.0, 100.0))
 	var began := Time.get_ticks_msec()
 	var world := WorldFile.new()
 	if world.parse(files.read("WORLDS/%s.DAT" % level)) != OK:
@@ -101,8 +101,8 @@ func _ready() -> void:
 		await get_tree().physics_frame # walls answer rays from the first step on
 		stage.populate(world)
 		player.arm(stage, kind.begins_with("mech"))
-		await _enlarge_cast(files, curtain)
-		player.unpack(journey.get("bag", {}))
+		await _enlarge_cast(files, curtain, player)
+		player.unpack(journey.get("bag", {}), journey.get("left", {}))
 		stage.leaving.connect(_travel.bind(player, files))
 		stage.events.send(builder.start.get("TriggerTarget", ""), builder.start.get("TriggerMessage", ""), player)
 		if journey.get("briefing", "") != "" and not journey.get("briefed", false):
@@ -123,7 +123,7 @@ func _ready() -> void:
 
 ## Whoever and whatever the level holds shows its skin only once it is there.
 ## Those without a large picture get one now, with the level held still.
-func _enlarge_cast(files: GameFiles, curtain: CanvasLayer) -> void:
+func _enlarge_cast(files: GameFiles, curtain: CanvasLayer, player: Player) -> void:
 	if not _materials.enlarging or _materials.plain.is_empty():
 		return
 	var skins := PackedStringArray(_materials.plain.keys())
@@ -131,12 +131,22 @@ func _enlarge_cast(files: GameFiles, curtain: CanvasLayer) -> void:
 	get_tree().paused = true
 	if await Enlarger.fill(files, skins, get_tree(), _tell.bind(curtain)) > 0:
 		_materials.refresh()
+		player.arsenal.redress() # the weapon in view draws with a copy
 	get_tree().paused = false
 
-## What was first drawn in the middle of play is enlarged when the next level loads.
+## What was first drawn in the middle of play is enlarged when the next level
+## loads. A program still enlarging when the game is closed is stopped: it would
+## go on by itself and leave its work folder behind.
 func _exit_tree() -> void:
+	Enlarger.halt()
 	if _materials and _materials.enlarging and not _materials.plain.is_empty():
 		Enlarger.note(PackedStringArray(_materials.plain.keys()))
+
+## The menu saves the player's choices when a page is left. Closing the window
+## leaves none, so they are saved here.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		Settings.save()
 
 ## Says on the loading screen how far the enlarging is.
 func _tell(done: int, all: int, curtain: CanvasLayer) -> void:
@@ -170,6 +180,7 @@ func _open_menu(files: GameFiles) -> void:
 	if world.parse(files.read("WORLDS/%s.DAT" % BACKDROP[0])) != OK:
 		return
 	var builder := LevelBuilder.new()
+	builder.small_pictures = true # a view behind the menu is not worth reading hundreds of large pictures for
 	add_child(builder)
 	builder.build(world, files, BACKDROP[0])
 	Settings.show_picture(builder.air)
@@ -230,7 +241,10 @@ func _travel(level: String, start: String, briefing: String, player: Player, fil
 	if level == "" or not files.has("WORLDS/%s.DAT" % level):
 		player.stage.story.note("To be continued")
 		return
-	journey = {"level": level, "start": start, "briefing": briefing, "bag": player.pack(),
+	var bag := player.pack()
+	var left: Dictionary = journey.get("left", {}).duplicate()
+	left["mech" if bag.mech else "foot"] = bag
+	journey = {"level": level, "start": start, "briefing": briefing, "bag": bag, "left": left,
 		"story": Events.story.duplicate(), "kept": journey.get("kept", false)}
 	get_tree().reload_current_scene.call_deferred()
 

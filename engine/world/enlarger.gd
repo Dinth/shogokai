@@ -17,8 +17,13 @@ const RING := 8
 const SMALLEST := 32 ## a picture shorter than this on its longer side stays as it is
 const MADE_BY := "x4plus-4-8" ## part of every kept name: changes when the pictures would come out different
 const STUCK := 120.0 ## seconds without a new picture after which the program is stopped
+## How far a tried-out picture may be from what it was made of, of the way from
+## black to white. The program's own picture of it is 0.06 away, measured; a
+## black one, a grey one or noise 0.2 and more.
+const ALIKE := 0.12
 const FOLDER := "enlarged-textures"
 const ABOUT := "https://github.com/xinntao/Real-ESRGAN"
+const CANNOT_WRITE := "Neither the game's folder nor the folder with your own files can be written to."
 const FROM := "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/"
 ## What is fetched for each kind of computer, and what it must add up to.
 const PACKAGES := {
@@ -39,7 +44,13 @@ const MODEL_FILES: PackedStringArray = ["models/realesrgan-x4plus.bin", "models/
 static var root := ""
 static var runner := Callable()
 static var _fetching: HTTPRequest
-static var _given_up := {} ## pictures the program did not make; not tried again before the game is started anew
+static var _given_up := {} ## pictures the program left out, or the game cannot read; not tried again before the game is started anew
+## The program hung or broke off in the middle. It is left alone until the game
+## is started anew, or it is fetched again: every level would wait for it anew.
+static var out_of_order := false
+static var _running := 0 ## the program's process while it is at work
+static var _stops := 0 ## counts the times the program was told to stop; whoever waited through one knows by it
+static var patience := STUCK ## tests wait less
 ## What survey() last found, or nothing: {"wanted", "kept", "folder"}.
 static var found := {}
 ## The levels survey() looks through; all of the game's while this is empty. Tests name one or two.
@@ -127,9 +138,9 @@ static func survey(files: GameFiles, tree: SceneTree, tell := Callable()) -> Dic
 				continue
 			seen[named] = true
 			for path in MaterialLibrary.pictures_of(files, named):
-				var data := files.read(path) if files.has(path) else PackedByteArray()
-				if worth(data):
-					have[name_of(data)] = FileAccess.file_exists(_kept(name_of(data)))
+				var name := name_in(files, path) if files.has(path) else ""
+				if name != "":
+					have[name] = FileAccess.file_exists(_kept(name))
 	found = {"wanted": have.size(), "kept": have.values().count(true), "folder": here}
 	return found
 
@@ -154,24 +165,47 @@ static func name_of(data: PackedByteArray) -> String:
 	sum.update(MADE_BY.to_utf8_buffer())
 	return sum.finish().hex_encode().left(32)
 
+## The same for a texture among the game's files, or "" when it is not worth
+## enlarging. A name means reading the whole file, and a level asks for each of
+## its textures several times over, so it is worked out once and kept with the
+## files for as long as they are open.
+static func name_in(files: GameFiles, path: String) -> String:
+	var key := "enlarged " + path.replace("\\", "/").to_upper()
+	if not files.memo.has(key):
+		var data := files.read(path)
+		files.memo[key] = name_of(data) if worth(data) else ""
+	return files.memo[key]
+
 static func _kept(name: String, glow := false) -> String:
 	return folder().path_join("kept").path_join(name + ("-glow.webp" if glow else ".webp"))
 
 static func has(data: PackedByteArray) -> bool:
 	return worth(data) and FileAccess.file_exists(_kept(name_of(data)))
 
+## True when a large picture is kept for a texture among the game's files.
+static func keeps(files: GameFiles, path: String) -> bool:
+	var name := name_in(files, path)
+	return name != "" and FileAccess.file_exists(_kept(name))
+
 ## The large picture of a texture, or null when none is kept. `glow` asks for
-## its glowing parts alone, on black.
-static func fetch(data: PackedByteArray, glow := false) -> Image:
+## its glowing parts alone, on black. `name` spares working out the kept name
+## where it is known already (see name_in).
+static func fetch(data: PackedByteArray, glow := false, name := "") -> Image:
 	if not worth(data):
 		return null
-	var path := _kept(name_of(data), glow)
+	if name == "":
+		name = name_of(data)
+	var path := _kept(name, glow)
 	if not FileAccess.file_exists(path):
 		return null
 	var whole := Image.load_from_file(path)
 	var size := Vector2i(data.decode_u16(8), data.decode_u16(10)) * TIMES
 	if whole == null or whole.get_size() != size + Vector2i.ONE * RING * TIMES * 2:
-		DirAccess.remove_absolute(path) # spoilt: made anew when a level next loads
+		# Spoilt. Both pictures of the texture go, the plain one and its glow:
+		# only then does none count as kept, and the next level to load makes
+		# both anew. With the glow alone thrown away it would never come back.
+		DirAccess.remove_absolute(_kept(name))
+		DirAccess.remove_absolute(_kept(name, true))
 		return null
 	return whole.get_region(Rect2i(Vector2i.ONE * RING * TIMES, size))
 
@@ -249,16 +283,16 @@ static func wanted(world: WorldFile, files: GameFiles) -> PackedStringArray:
 ## them. `tell` hears how far it is: (pictures done, pictures in all). Returns
 ## how many were made; what could not be made stays as it is in the game.
 static func fill(files: GameFiles, paths: PackedStringArray, tree: SceneTree, tell := Callable()) -> int:
-	if not installed():
+	if not installed() or out_of_order:
 		return 0
 	var todo := {}
 	for named in paths:
 		for path in MaterialLibrary.pictures_of(files, named): # an animated one is all its pictures
 			if not files.has(path):
 				continue
-			var data := files.read(path)
-			if worth(data) and not todo.has(name_of(data)) and not has(data) and not _given_up.has(name_of(data)):
-				todo[name_of(data)] = data
+			var name := name_in(files, path)
+			if name != "" and not todo.has(name) and not _given_up.has(name) and not FileAccess.file_exists(_kept(name)):
+				todo[name] = files.read(path)
 	if todo.is_empty():
 		return 0
 	var work := folder().path_join("work")
@@ -269,7 +303,8 @@ static func fill(files: GameFiles, paths: PackedStringArray, tree: SceneTree, te
 	var small := {}
 	for name: String in todo:
 		var image := DtxTexture.decode(todo[name])
-		if image == null:
+		if image == null: # the game cannot read it either, now or at the next load
+			_given_up[name] = true
 			continue
 		small[name] = image
 		var solid: Image = image.duplicate()
@@ -279,16 +314,26 @@ static func fill(files: GameFiles, paths: PackedStringArray, tree: SceneTree, te
 			if tell.is_valid():
 				tell.call(0, todo.size())
 			await tree.process_frame
+	if small.is_empty(): # nothing to give the program
+		_empty(work)
+		return 0
+	var stops := _stops
 	var ran: bool = await _run(work, small.size(), tree, tell)
 	var made := 0
 	for name: String in small:
 		var out := work.path_join("out/%s.webp" % name)
 		if FileAccess.file_exists(out) and _keep(name, out, small[name], todo[name]):
 			made += 1
-		else:
+		elif ran: # it went through them all and left this one out
 			_given_up[name] = true
 	_empty(work)
-	if not ran or made < small.size():
+	if not ran and stops == _stops:
+		# It hung or broke off. Which pictures it never came to cannot be told, so
+		# none counts as failed; but it is not started again in this game, or the
+		# cast of this level and every level after would wait for it as long.
+		out_of_order = true
+		push_warning("The program that enlarges textures stopped before it was done, with %d of %d made. It is left alone until the game is started anew." % [made, small.size()])
+	elif made < small.size():
 		push_warning("Enlarged %d of %d textures; the rest stay as they are." % [made, small.size()])
 	return made
 
@@ -321,11 +366,14 @@ static func _run(work: String, all: int, tree: SceneTree, tell: Callable) -> boo
 		"-s", str(TIMES), "-f", "webp", "-m", folder().path_join("program/models")]))
 	if id <= 0:
 		return false
+	_running = id
 	var done := -1
 	var last := Time.get_ticks_msec()
 	var looked := 0
 	while OS.is_process_running(id):
 		await tree.process_frame
+		if _running != id: # stopped meanwhile, see halt()
+			return false
 		var now := Time.get_ticks_msec()
 		if now - looked < 200:
 			continue
@@ -336,10 +384,22 @@ static func _run(work: String, all: int, tree: SceneTree, tell: Callable) -> boo
 			last = now
 			if tell.is_valid():
 				tell.call(done, all)
-		elif now - last > STUCK * 1000.0:
+		elif now - last > patience * 1000.0:
 			OS.kill(id)
+			_running = 0
 			return false
+	_running = 0
 	return OS.get_process_exit_code(id) == 0
+
+## Stops the program if it is at work and clears away what it was working on.
+## For when the game is closed, since the program would go on by itself and
+## leave its work lying about, and for stop().
+static func halt() -> void:
+	_stops += 1
+	if _running > 0:
+		OS.kill(_running)
+		_running = 0
+	_empty(folder().path_join("work"))
 
 # What levels turned out to need
 
@@ -350,6 +410,10 @@ static func needs() -> PackedStringArray:
 ## Remembers textures that were asked for in play and had no large picture,
 ## so that the next level to load enlarges them too.
 static func note(paths: PackedStringArray) -> void:
+	# Not while it is off: a level still in play would bring the folder back
+	# after the player had it removed from the pause menu.
+	if not on():
+		return
 	var known := {}
 	for one in needs():
 		known[one] = true
@@ -372,9 +436,11 @@ static func install(host: Node, tell := Callable()) -> String:
 	var pack := package()
 	if pack.is_empty():
 		return "No ready-made program exists for this kind of computer (%s)." % OS.get_name()
-	var into := _make_folder()
+	var into := destination()
 	if into == "":
-		return "Could not write to the game's folder or to your own files."
+		return CANNOT_WRITE
+	DirAccess.make_dir_recursive_absolute(into) # from here on folder() is this one
+	out_of_order = false
 	var zip := into.path_join("download.zip")
 	var answer := []
 	_fetching = HTTPRequest.new()
@@ -405,14 +471,18 @@ static func install(host: Node, tell := Callable()) -> String:
 	if tell.is_valid():
 		tell.call(0, 0)
 	await host.get_tree().process_frame
+	var stops := _stops
 	if not await try_out(host.get_tree()):
-		_empty(folder().path_join("program"))
+		_empty(folder().path_join("program")) # not known to work: it does not stay
+		if stops != _stops:
+			return "Stopped."
 		return "The program was fetched but did not work on this computer. It needs a graphics card with Vulkan."
 	return ""
 
-## Stops a download that is under way, and a look through the levels.
+## Stops what is under way: a download, a look through the levels, the program at work.
 static func stop() -> void:
 	_looks += 1
+	halt()
 	if _fetching and is_instance_valid(_fetching):
 		_fetching.cancel_request()
 		_done_fetching()
@@ -422,18 +492,35 @@ static func _done_fetching() -> void:
 		_fetching.queue_free()
 	_fetching = null
 
-## Makes the folder: beside the game when that can be written, else with the player's own files.
-static func _make_folder() -> String:
-	var tries := PackedStringArray([folder(), ProjectSettings.globalize_path("user://" + FOLDER)])
-	for one in tries:
-		DirAccess.make_dir_recursive_absolute(one)
-		var probe := FileAccess.open(one.path_join("probe"), FileAccess.WRITE)
-		if probe:
-			probe.close()
-			DirAccess.remove_absolute(one.path_join("probe"))
-			return one
-		DirAccess.remove_absolute(one) # empty, and of no use
-	return ""
+## The folder the program and its pictures would really go to, or "" when
+## there is none: found by trying, so that what the player is asked to agree to
+## is what then happens. Nothing is left behind by the asking.
+static func destination() -> String:
+	return usable(folder(), "" if root != "" else ProjectSettings.globalize_path("user://" + FOLDER))
+
+## The first of two folders that can be written to: the one in use, else the
+## one with the player's own files. A folder that is there and cannot be
+## written to stays the one in use, with whatever pictures lie in it, and then
+## nothing can be added anywhere.
+static func usable(here: String, own: String) -> String:
+	if _writable(here):
+		return here
+	if own == "" or own == here or DirAccess.dir_exists_absolute(here) or not _writable(own):
+		return ""
+	return own
+
+## Tries to write into a folder, making it for the try if need be and taking it away again.
+static func _writable(path: String) -> bool:
+	var was_there := DirAccess.dir_exists_absolute(path)
+	if not was_there and DirAccess.make_dir_absolute(path) != OK: # beside the game or among the player's files: what holds it is there
+		return false
+	var probe := FileAccess.open(path.path_join("probe"), FileAccess.WRITE)
+	if probe:
+		probe.close()
+		DirAccess.remove_absolute(path.path_join("probe"))
+	if not was_there:
+		DirAccess.remove_absolute(path)
+	return probe != null
 
 ## Takes the program and its one model out of a fetched package, if the package
 ## is the one expected. Returns what went wrong, or "".
@@ -461,25 +548,51 @@ static func unpack(zip: String, pack: Dictionary) -> String:
 		FileAccess.set_unix_permissions(into.path_join(pack.program), 493) # rwxr-xr-x
 	return ""
 
+## The made-up picture the program is tried on: two slopes of colour and a chequer.
+static func _probe() -> Image:
+	var probe := Image.create(32, 32, false, Image.FORMAT_RGB8)
+	for y in 32:
+		for x in 32:
+			probe.set_pixel(x, y, Color(x / 31.0, y / 31.0, 0.5 if (x / 4 + y / 4) % 2 == 0 else 0.2))
+	return probe
+
 ## Enlarges one made-up picture, to see that the program runs here.
 static func try_out(tree: SceneTree) -> bool:
 	var work := folder().path_join("work")
 	_empty(work)
 	DirAccess.make_dir_recursive_absolute(work.path_join("in"))
 	DirAccess.make_dir_recursive_absolute(work.path_join("out"))
-	var probe := Image.create(32, 32, false, Image.FORMAT_RGB8)
-	for y in 32:
-		for x in 32:
-			probe.set_pixel(x, y, Color(x / 31.0, y / 31.0, 0.5 if (x / 4 + y / 4) % 2 == 0 else 0.2))
+	var probe := _probe()
 	probe.save_png(work.path_join("in/probe.png"))
 	var ran: bool = await _run(work, 1, tree, Callable())
 	var large := Image.load_from_file(work.path_join("out/probe.webp")) if FileAccess.file_exists(work.path_join("out/probe.webp")) else null
 	_empty(work)
-	return ran and large != null and large.get_size() == Vector2i(32, 32) * TIMES
+	return ran and large != null and large.get_size() == probe.get_size() * TIMES and alike(large, probe)
+
+## True when a large picture shows what the small one does: brought down to
+## its size again, it differs by little. A program that runs and writes a
+## picture of the right size may still have drawn black or noise, as happens
+## with graphics cards it cannot use.
+static func alike(large: Image, small: Image) -> bool:
+	var back: Image = large.duplicate()
+	back.convert(Image.FORMAT_RGB8)
+	while back.get_width() >= small.get_width() * 2 and back.get_height() >= small.get_height() * 2:
+		back.shrink_x2() # each dot the mean of four
+	var first: Image = small.duplicate()
+	first.convert(Image.FORMAT_RGB8)
+	if back.get_size() != first.get_size():
+		return false
+	var a := back.get_data()
+	var b := first.get_data()
+	var off := 0
+	for i in a.size():
+		off += absi(a[i] - b[i])
+	return off < ALIKE * 255.0 * a.size()
 
 ## Takes away the program and every picture it made.
 static func remove() -> void:
 	stop()
+	out_of_order = false
 	found = {} # what a look through the levels counted is gone with them
 	for part: String in ["program", "kept", "work"]:
 		_empty(folder().path_join(part))

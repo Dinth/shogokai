@@ -8,8 +8,9 @@ extends SceneTree
 ## a rocket after the dead, a mine at one's feet, armour that rings. Part 2 is
 ## what is drawn: sparks that go, blasts off screen, scorches on walls and on
 ## what moves or breaks, sun beams past what broke, models that reach out of
-## their boxes, motions that blend. Part 3 is the briefing of a kept game; it
-## starts the whole game, so the game folder is given once more as --game=.
+## their boxes, motions that blend. Part 3 is the briefing of a kept game, what
+## closing the window saves and stops, and the view behind the menu; it starts
+## the whole game, so the game folder is given once more as --game=.
 ## Part 4 is a script and what breaks into it, in the first level, whose squad
 ## showed it: the number after "Script" is no time, an enemy's shot turns the
 ## squad on the enemy and it runs on after, whoever is shot from afar comes
@@ -655,7 +656,41 @@ func _briefing() -> void:
 	root.add_child(main)
 	var third := await _playing()
 	_expect("started from the menu, the level shows it again", third != null and line in third.stage.story.said)
+
+	# Closing the window, and leaving the game.
+	Settings.values.mouse = 135.0 # as a slider leaves it until its page is left
+	var saved := ConfigFile.new()
+	saved.load(own[0])
+	_expect("a choice is not in the file while its page is open", saved.get_value("settings", "mouse", 100.0) != 135.0)
+	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	saved = ConfigFile.new()
+	saved.load(own[0])
+	_expect("closing the window saves the player's choices", saved.get_value("settings", "mouse", 100.0) == 135.0)
+	var stops := Enlarger._stops
 	main_script.journey = {}
+	main.free()
+	_expect("leaving the game tells the program that enlarges textures to stop", Enlarger._stops == stops + 1)
+
+	# The view behind the menu.
+	Settings.values.mouse = 100.0
+	Settings.values.enlarged = true
+	Settings.save()
+	Enlarger.runner = func(_from: String, _to: String) -> bool: return true # as if the program were in place
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	var behind: LevelBuilder = null
+	for i in 2400:
+		await process_frame
+		for one in main.get_children():
+			if one is LevelBuilder and one.materials != null:
+				behind = one
+		if behind and get_nodes_in_group("player").is_empty() and main.find_children("*", "Camera3D", true, false).size() > 0:
+			break
+	_expect("with no level asked for, the menu opens over a view of one", behind != null)
+	_expect("which is built with the game's small pictures though enlarging is on", behind != null and Enlarger.on() and behind.small_pictures and not behind.materials.enlarging and behind.materials.plain.is_empty())
+	Enlarger.runner = Callable()
+	Settings.values.enlarged = false
+	Settings.save()
 	main.free()
 
 # Part 4

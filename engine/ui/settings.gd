@@ -12,6 +12,11 @@ const TAA := 3
 const GLOW_FROM := 0.35
 const GLOW_STRENGTH := 1.0
 const LARGER := 7 ## the picture is drawn half as large again and brought down to the screen
+## How hard the game is. The original asked before a new game, in these four steps; what each does here is
+## ShogoKai's own: how much of an enemy's hit lands on the player.
+const DIFFICULTY: PackedStringArray = ["Easy", "Normal", "Hard", "Madness"]
+const HITS := [0.6, 1.0, 1.4, 2.0]
+const NORMAL := 1
 ## Every choice with what it starts as.
 const FIRST := {
 	"sound": 100.0, "effects": 100.0, "music": 70.0, ## loudness in percent
@@ -41,9 +46,11 @@ const FIRST := {
 	"tactics": true, ## enemies mind their friends, duck and use cover, see Tactics
 	"weapon_feel": true, ## a shot kicks the view and the weapon, leaves a streak and widens the aim point; a hit and a kill show and tick; a hit rocks a body and the last one shoves it
 	"critical_hits": true, ## now and then a hit strikes far harder and gives health back, as in the original: see Stage
+	"trample": true, ## a mech treads down people on foot, as in the original: see Player
+	"difficulty": NORMAL, ## which of DIFFICULTY
 }
 const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust", "glow", "haze", "sun_beams", "enlarged"] ## those on their own page of the menu
-const GAMEPLAY: PackedStringArray = ["hit_places", "blast_force", "tactics", "weapon_feel", "critical_hits"] ## and those on theirs
+const GAMEPLAY: PackedStringArray = ["difficulty", "hit_places", "blast_force", "tactics", "weapon_feel", "critical_hits", "trample"] ## and those on theirs
 const BUSES := {"sound": "Master", "effects": "Effects", "music": "Music"}
 ## What can be put on other keys, in the order the menu lists it.
 const ACTIONS := {
@@ -55,7 +62,12 @@ const ACTIONS := {
 
 static var values: Dictionary = FIRST.duplicate()
 static var keys := {} ## action to InputEvent, only for those the player changed
+static var _lent := {} ## choices changed for this run only: each with what is saved in its place
 static var _air: Environment
+
+## How much of an enemy's hit lands on the player, by the difficulty chosen.
+static func hits() -> float:
+	return HITS[clampi(int(values.get("difficulty", NORMAL)), 0, HITS.size() - 1)]
 
 ## Settings and progress from before the project was called ShogoKai.
 static func _bring_along() -> void:
@@ -68,6 +80,7 @@ static func open() -> void:
 	_bring_along()
 	values = FIRST.duplicate()
 	keys = {}
+	_lent = {}
 	var file := ConfigFile.new()
 	if file.load(place) == OK:
 		for id: String in FIRST:
@@ -76,6 +89,7 @@ static func open() -> void:
 				values[id] = value
 		values.quality = clampi(values.quality, 0, QUALITY.size() - 1)
 		values.smoothing = clampi(values.smoothing, 0, SMOOTHING.size() - 1)
+		values.difficulty = clampi(values.difficulty, 0, DIFFICULTY.size() - 1)
 		for action: String in ACTIONS:
 			var code: Variant = file.get_value("keys", action, 0)
 			if code is int and code != 0:
@@ -93,13 +107,22 @@ static func open() -> void:
 static func save() -> void:
 	var file := ConfigFile.new()
 	for id: String in values:
-		file.set_value("settings", id, values[id])
+		file.set_value("settings", id, _lent.get(id, values[id]))
 	for action: String in keys:
 		file.set_value("keys", action, _code(keys[action]))
 	file.save(place)
 
+## Changes one choice for this run of the game: it counts at once, and what
+## the player chose before is what is saved. An option given when the game was
+## started is not the player's choice. A choice made after it counts as one.
+static func lend(id: String, value: Variant) -> void:
+	var saved: Variant = _lent.get(id, values[id])
+	put(id, value)
+	_lent[id] = saved
+
 ## Changes one choice. It counts at once.
 static func put(id: String, value: Variant) -> void:
+	_lent.erase(id)
 	values[id] = value
 	if BUSES.has(id):
 		_loudness(id)

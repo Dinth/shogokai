@@ -5,12 +5,21 @@ extends SceneTree
 ## must duck and use cover and come out again; the weapon keys that are not
 ## numbers must choose; a shot must be felt, by whoever fires and whoever is hit;
 ## and a critical hit must strike harder and give health back, as often as its
-## dice say. Part 5 also holds what was put right for three of the bosses.
-## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_gameplay.gd -- <game folder> <part 0-5>
+## dice say. Part 5 also holds what was put right for three of the bosses, and
+## part 6 what a mech meets that is a fifth its size: how hard small tanks hit
+## and how much they take, how hard the game was chosen to be, and who is
+## trodden down. Part 7 is what the levels themselves count on, found by fighting
+## through all of them: whose side Shogo's soldiers are on, what the fallen leave
+## behind, the man who climbs out of the last mech in both endings, what lies in
+## a crate, what a tank's shell does to somebody on foot, and the weapons that
+## wait with the mech while the player is on foot. Its last piece starts the
+## whole game, so the game folder is given once more as --game=.
+## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_gameplay.gd -- <game folder> <part 0-7> [--game=<game folder>]
 
 var stage: Stage
 var player: Player
 var builder: LevelBuilder
+var world: WorldFile
 var failed := 0
 
 func _init() -> void:
@@ -29,7 +38,8 @@ func _wait(seconds: float) -> void:
 	for i in roundi(seconds * 60.0):
 		await physics_frame
 
-func _load(level: String) -> void:
+## A level with the player in it; `peopled` puts in all the level's own people and things too.
+func _load(level: String, peopled := false) -> void:
 	var game := OS.get_cmdline_user_args()[0]
 	for old: Node in [player, stage, builder]:
 		if old:
@@ -38,7 +48,7 @@ func _load(level: String) -> void:
 	files.mount_archive(game.path_join("SHOGO.REZ"))
 	var sounds := GameFiles.new()
 	sounds.mount_archive(game.path_join("SOUND.REZ"))
-	var world := WorldFile.new()
+	world = WorldFile.new()
 	world.parse(files.read("WORLDS/%s.DAT" % level))
 	builder = LevelBuilder.new()
 	root.add_child(builder)
@@ -47,6 +57,8 @@ func _load(level: String) -> void:
 	root.add_child(stage)
 	stage.setup(files, builder, world, sounds)
 	await _wait(0.05)
+	if peopled:
+		stage.populate(world)
 	player = Player.new()
 	player.setup(builder.spawn, builder.spawn_body)
 	root.add_child(player)
@@ -80,7 +92,10 @@ func _clear() -> void:
 func _run() -> void:
 	var part := int(OS.get_cmdline_user_args()[1])
 	for id in Settings.GAMEPLAY:
-		_expect("%s is a switch that starts on" % id, Settings.FIRST.get(id) == true)
+		if id == "difficulty":
+			_expect("difficulty starts at Normal, where a hit lands as it is", Settings.FIRST.get(id) == Settings.NORMAL and Settings.hits() == 1.0 and Settings.HITS.size() == Settings.DIFFICULTY.size())
+		else:
+			_expect("%s is a switch that starts on" % id, Settings.FIRST.get(id) == true)
 	match part:
 		0: await _hit_places()
 		1: await _blast_force()
@@ -90,6 +105,10 @@ func _run() -> void:
 		5:
 			await _criticals()
 			await _put_right()
+		6: await _among_mechs()
+		7:
+			await _levels_count_on()
+			await _two_bodies()
 	print("GAMEPLAY part %d: %s" % [part, "all good" if failed == 0 else "%d FAILED" % failed])
 	quit(1 if failed else 0)
 
@@ -919,6 +938,208 @@ func _put_right() -> void:
 	Player.may_fly = false
 	Settings.values.critical_hits = true
 
+## One of the level's own characters as its file describes it, set on open
+## ground before the player and facing the player, with none of its scenes.
+func _cast(called: String, ahead: float, aside := 0.0) -> Fighter:
+	for found: Dictionary in world.objects:
+		if str(found.get("Name", "")) == called and found.has("VisibleRange"):
+			return _stand(found, ahead, aside)
+	return null
+
+## The same for a character whose description is at hand.
+func _stand(found: Dictionary, ahead: float, aside := 0.0) -> Fighter:
+	var o := found.duplicate()
+	for key: String in o.keys():
+		if (key.contains("Trigger") or key.contains("Message")) and o[key] is String:
+			o[key] = ""
+	o["Name"] = "one of the cast"
+	var one := Fighter.new()
+	if not one.setup(o, stage):
+		return null
+	stage.add_child(one)
+	one.global_position = _spot(ahead, aside) + Vector3.UP * one.half.y
+	one.global_rotation.y = player.global_rotation.y + PI
+	one.settle(stage)
+	one.set_physics_process(false) # it stands where it was put and does only what it is told
+	return one
+
+## What the player has lost of health and armour since the last look. Both are made whole again.
+func _lost() -> float:
+	var lost := (player.most - player.health) + (1000.0 - player.armour)
+	player.health = player.most
+	player.armour = 1000.0
+	return lost
+
+## Walks the mech straight on for a while. Returns how far it rose on the way.
+func _walk_on(seconds: float) -> float:
+	var level := player.global_position.y
+	var rose := 0.0
+	Input.action_press("move_forward")
+	for i in roundi(seconds * 60.0):
+		await physics_frame
+		rose = maxf(rose, player.global_position.y - level)
+	Input.action_release("move_forward")
+	await _wait(0.3)
+	return rose
+
+## True for whoever has fallen. A machine that is destroyed is gone at once.
+func _dead(one: Variant) -> bool: # not a Fighter by type: what is gone cannot be handed over as one
+	return not is_instance_valid(one) or one.mood == Fighter.Mood.DEAD
+
+func _among_mechs() -> void:
+	print("small things beside a mech")
+	await _load("01_AMBUSH")
+	Settings.values.critical_hits = false
+	Settings.values.blast_force = false # nobody is thrown about between two looks
+	_expect("the first level is fought in a mech", stage.mechs)
+	_expect("which sets out with 200 pulse rounds, twice what comes with a rifle", player.arsenal.owned.get(0) == Arsenal.MECH_ROUNDS and Arsenal.MECH_ROUNDS == 200 and Arms.of(0).ammo == 100, str(player.arsenal.owned.get(0)))
+	_expect("a Juggernaut's shell bursts small, about as far as a pulse round", Arms.of(5).blast <= 100.0 and Arms.of(5).blast < Arms.of(3).blast and Arms.of(5).blast >= Arms.of(0).blast)
+	_expect("the level holds nothing to pick up, so that is all there is", world.objects.all(func(o: Dictionary) -> bool: return not str(o.get("class", "")).contains("Powerup")))
+	_lost()
+
+	# What a small tank does to the mech, by how hard the game was chosen to be.
+	var tank := _cast("cspar2", 8.0)
+	_expect("the level's tank is a small machine with a Juggernaut", tank != null and tank._size < 1.0 and tank.machine and tank.arm == 5 and tank.full == 500.0)
+	tank._aim = 0.0
+	tank.target = player
+	var whole: float = Arms.of(5).damage * 0.5
+	for step: int in [Settings.NORMAL, 0, 2, 3]:
+		Settings.values.difficulty = step
+		_lost()
+		tank._shoot()
+		await _wait(0.6)
+		var lost := _lost()
+		var due: float = whole * Fighter.SMALL_COUNTS * Settings.HITS[step]
+		_expect("on %s its shell takes %.0f from the mech" % [Settings.DIFFICULTY[step], due], is_equal_approx(lost, due), "%.1f" % lost)
+	_expect("which is half a mech's own on Normal, less on Easy and more above", Fighter.SMALL_COUNTS == 0.5 and Settings.HITS[0] < 1.0 and Settings.HITS[2] > 1.0 and Settings.HITS[3] > Settings.HITS[2])
+	Settings.values.difficulty = 7
+	_expect("a number from a damaged settings file counts as the hardest there is", Settings.hits() == Settings.HITS[3])
+	Settings.values.difficulty = Settings.NORMAL
+
+	# What it takes.
+	var big := _place({}, 6.0, 3.0) # a full-size body: nothing says "Small"
+	big.set_physics_process(false)
+	var small := _cast("ctroop1", 6.0, -3.0)
+	_expect("the level's trooper is a person a fifth the size", small != null and small._size < 1.0 and not small.machine and small.full == 80.0)
+	tank.hurt(60.0, tank.global_position, player)
+	_expect("a pulse round of the mech's takes twice its 60 from the tank", is_equal_approx(tank.full - tank.health, 120.0), "%.0f" % (tank.full - tank.health))
+	tank.health = tank.full
+	tank.hurt(60.0, tank.global_position, big)
+	_expect("so does any full-size body's", is_equal_approx(tank.full - tank.health, 120.0))
+	tank.health = tank.full
+	tank.hurt(60.0, tank.global_position, small)
+	_expect("another small body's takes the 60", is_equal_approx(tank.full - tank.health, 60.0))
+	tank.health = tank.full
+	tank.hurt(60.0, tank.global_position, null)
+	_expect("and so does harm that comes from nobody", is_equal_approx(tank.full - tank.health, 60.0))
+	tank.health = tank.full
+	var before: float = big.health
+	big.hurt(20.0, big.global_position, player)
+	_expect("a full-size body takes what it took before", is_equal_approx(before - big.health, 20.0))
+	small.target = big
+	small._aim = 0.0
+	before = big.health + big.armour
+	small._shoot()
+	await _wait(0.8)
+	_expect("a small body's shot does half to a full-size one that is not the player, too", big.health + big.armour < before and before - (big.health + big.armour) <= Arms.of(small.arm).damage * 0.5 * Fighter.SMALL_COUNTS + 0.01, "%.1f" % (before - (big.health + big.armour)))
+	big.queue_free()
+	small.queue_free()
+	await _wait(0.2)
+
+	# The pulse rifle on the tank.
+	_lost()
+	var fired: int = player.arsenal.shots
+	var to: Vector3 = tank.global_position - player.camera.global_position
+	player.rotation.y = atan2(-to.x, -to.z)
+	player.camera.rotation.x = atan2(to.y, Vector2(to.x, to.z).length())
+	Input.action_press("fire")
+	var took := 0.0
+	while took < 6.0 and not _dead(tank):
+		await physics_frame
+		took += 1.0 / 60.0
+	Input.action_release("fire")
+	_expect("the pulse rifle destroys the tank with five or six rounds", _dead(tank) and player.arsenal.shots - fired >= 5 and player.arsenal.shots - fired <= 6, "%d rounds, %.1f s" % [player.arsenal.shots - fired, took])
+	player.rotation.y = atan2(-to.x, -to.z)
+	player.camera.rotation.x = 0.0
+	await _clear()
+
+	# A full-size mech is what it was.
+	var mech := _cast("judy", 8.0)
+	_expect("the level's enemy mech is full size", mech != null and mech._size == 1.0 and mech.machine)
+	mech._aim = 0.0
+	mech.target = player
+	_lost()
+	mech._shoot()
+	await _wait(0.6)
+	var by_mech := _lost()
+	_expect("its shot does half the weapon's harm, as before", is_equal_approx(by_mech, Arms.of(mech.arm).damage * 0.5), "%.1f" % by_mech)
+	mech.hurt(60.0, mech.global_position, player)
+	_expect("and it takes a pulse round's 60 and no more", is_equal_approx(mech.full + maxf(mech._o.get("ArmorPoints", 0.0), 0.0) - mech.health - mech.armour, 60.0))
+	_expect("neither it nor a small tank is trodden down", not mech.underfoot())
+	await _clear()
+
+	# Under a mech's feet.
+	print("trodden down")
+	var from := player.global_position
+	for on: bool in [false, true]:
+		Settings.values.trample = on
+		player.global_position = from
+		player.velocity = Vector3.ZERO
+		await _wait(0.2)
+		var man := _cast("ctroop1", 3.0)
+		var rose: float = await _walk_on(0.7)
+		var past := player.global_position.distance_to(from) > 3.6
+		if on:
+			_expect("with the switch on, the mech treads the trooper in its way down", past and _dead(man), "%.1f m" % player.global_position.distance_to(from))
+			_expect("before it meets him: it climbs nothing", rose < 0.05, "%.2f m" % rose)
+		else:
+			_expect("with the switch off, the mech climbs over him as over a stone", past and rose > 0.2, "%.2f m" % rose)
+			_expect("and he lives", not _dead(man) and is_equal_approx(man.health, man.full))
+		man.queue_free()
+		await _wait(0.1)
+	player.global_position = from
+	player.velocity = Vector3.ZERO
+	await _wait(0.2)
+	var near := _cast("ctroop1", 0.6)
+	await _wait(0.6)
+	_expect("a mech that stands still treads on nobody at its feet", not _dead(near) and player.global_position.distance_to(from) < 0.3)
+	near.queue_free()
+	var behind := _cast("ctroop1", -0.62)
+	var aside := _cast("ctroop1", 1.5, 1.6)
+	await _walk_on(0.5)
+	_expect("nor on who is left behind or stands beside its way", not _dead(behind) and not _dead(aside))
+	await _clear()
+	player.global_position = from
+	player.velocity = Vector3.ZERO
+	await _wait(0.2)
+	var fence := _wall(_spot(0.7), Vector3(3.0, 1.0, 0.1), player.global_rotation.y) # a thin wall the mech walks into
+	var beyond := _cast("ctroop1", 0.87)
+	var moved: float = player.global_position.distance_to(from)
+	await _walk_on(0.5)
+	moved = player.global_position.distance_to(from)
+	_expect("nor on who stands behind a wall it walks into", not _dead(beyond) and moved < 0.6, "%.2f m" % moved)
+	fence.queue_free()
+	await _clear()
+	player.global_position = from
+	player.velocity = Vector3.ZERO
+	await _wait(0.2)
+	var machine := _cast("cspar2", 3.0)
+	_expect("a small tank is not somebody to tread down", machine != null and not machine.underfoot())
+	await _walk_on(0.7)
+	_expect("and it lives when the mech comes its way", not _dead(machine) and is_equal_approx(machine.health, machine.full))
+	await _clear()
+	player.global_position = from
+	player.velocity = Vector3.ZERO
+	stage.mechs = false # as on foot: nobody is a fifth the player's size there
+	await _wait(0.2)
+	var equal := _cast("ctroop1", 3.0)
+	await _walk_on(0.7)
+	_expect("on foot nobody is trodden down", not _dead(equal))
+	stage.mechs = true
+	Settings.values.trample = true
+	Settings.values.blast_force = true
+	Settings.values.critical_hits = true
+
 ## Takes a weapon in hand and looks where the view is open. Returns how far.
 func _aim_with(id: int) -> float:
 	player.arsenal.give_all()
@@ -932,3 +1153,268 @@ func _aim_with(id: int) -> float:
 func _gap_of(id: int) -> float:
 	await _aim_with(id)
 	return player.hud.gap()
+
+## Everybody of that name who is in the level now and alive.
+func _named(called: String) -> Array[Fighter]:
+	var found: Array[Fighter] = []
+	for one: Node in stage.get_children():
+		if one is Fighter and not one.is_queued_for_deletion() and one.called == called and one.mood != Fighter.Mood.DEAD:
+			found.append(one)
+	return found
+
+## What lies there to be picked up and is not a gun somebody dropped in falling.
+func _left_behind() -> Array[Pickup]:
+	var found: Array[Pickup] = []
+	for one: Node in stage.get_children():
+		if one is Pickup and not one.is_queued_for_deletion() and not one.dropped:
+			found.append(one)
+	return found
+
+func _skin(path: String) -> Material:
+	return stage.models._materials.model_material(path) if stage.has_file(path) else null
+
+func _levels_count_on() -> void:
+	print("whose side Shogo's soldiers are on")
+	await _load("26_TRAM")
+	Settings.values.critical_hits = false
+	Settings.values.blast_force = false
+	_expect("the level is walked on foot", not stage.mechs)
+	var shogo := _cast("craig", 6.0)
+	var theirs := world.objects.filter(func(o: Dictionary) -> bool: return str(o["class"]).begins_with("SHOGO_")).size()
+	_expect("its soldiers are Shogo's, two dozen of them", shogo != null and shogo.side == "SHOGO" and shogo.kind == "Trooper" and theirs >= 24, str(theirs))
+	_expect("and Shogo is the player's enemy", "SHOGO" in Fighter.BAD and not "SHOGO" in Fighter.GOOD and shogo._opposed(player))
+	var uca := _place({"class": "UCA_Trooper"}, 6.0, 3.0)
+	uca.set_physics_process(false)
+	_expect("the UCA's own are friends still, and Shogo's are their enemies", not uca._opposed(player) and uca._opposed(shogo) and shogo._opposed(uca))
+	_expect("a soldier of Shogo's wears Shogo's colours", _skin("SKINS/ENEMIES/TROOPER_SHOGO.DTX") != null and shogo.view.body.material_override == _skin("SKINS/ENEMIES/TROOPER_SHOGO.DTX"))
+	uca.queue_free()
+
+	print("what the fallen leave")
+	_expect("the level gives this one first aid to leave", str(shogo._o.get("SpawnItem", "")) == "FirstAid_50")
+	var where := shogo.global_position
+	shogo.hurt(1e5, where, player)
+	await _wait(0.3)
+	var left := _left_behind()
+	_expect("he falls and it lies where he stood", _dead(shogo) and left.size() == 1 and left[0].kind == "FirstAid_50" and left[0].value == "health" and left[0].amount == 50.0 and left[0].global_position.distance_to(where) < 1.5, str(left.map(func(p: Pickup) -> String: return p.kind)))
+	_expect("once: it does not come back when taken", left.size() == 1 and left[0].respawn == 0.0)
+	_expect("beside the rifle he dropped", stage.get_children().any(func(n: Node) -> bool: return n is Pickup and n.dropped and n.arm == 15))
+	player.most = 100.0
+	player.health = 30.0
+	_expect("and gives the player its 50", left.size() == 1 and player.take(left[0]) and is_equal_approx(player.health, 80.0), "%.0f" % player.health)
+	player.most = 1e7
+	player.health = 1e7
+	await _clear()
+	var plain := _cast("wes", 6.0)
+	_expect("another is given nothing to leave", plain != null and str(plain._o.get("SpawnItem", "")) == "")
+	plain.hurt(1e5, plain.global_position, player)
+	await _wait(0.3)
+	_expect("and leaves his rifle and no more", _dead(plain) and _left_behind().is_empty() and stage.get_children().any(func(n: Node) -> bool: return n is Pickup and n.dropped))
+	_expect("a gift a level's file misspells, \"First_Aid50\", is nothing", stage.make_thing("First_Aid50", _spot(4.0)) == null)
+	await _clear()
+
+	print("what lies in a crate")
+	var crate := stage.make_thing("WeaponPowerup Ammo 10; WeaponType 14", _spot(4.0)) as Pickup
+	_expect("a crate that names its weapon by number holds that weapon", crate != null and crate.arm == 14)
+	_expect("with the rounds it says", crate != null and crate.ammo == 10)
+	var few := stage.make_thing("MachineGunPowerup Ammo 5;", _spot(4.0, 1.0)) as Pickup
+	_expect("a weapon named by its name comes with the rounds its crate says, too", few != null and few.arm == 18 and few.ammo == 5)
+	var silent := stage.make_thing("MachineGunPowerup", _spot(4.0, 2.0)) as Pickup
+	_expect("and with a fifth of what can be carried where the crate says nothing", silent != null and silent.arm == 18 and silent.ammo == int(Arms.of(18).most * 0.2))
+	await _clear()
+	var files := GameFiles.new()
+	files.mount_archive(OS.get_cmdline_user_args()[0].path_join("SHOGO.REZ"))
+	var depot := WorldFile.new()
+	depot.parse(files.read("WORLDS/15_DEPOT.DAT"))
+	var crates := 0
+	var right := 0
+	for o: Dictionary in depot.objects:
+		for key: String in o:
+			if not (o[key] is String and str(o[key]).begins_with("WeaponPowerup ")):
+				continue
+			crates += 1
+			var said := {}
+			for order in Events.orders(str(o[key]).split(" ", false, 1)[1]):
+				said[order[0]] = int(order[1])
+			var gift := stage.make_thing(o[key], _spot(4.0)) as Pickup
+			if gift and gift.arm == said.get("weapontype", -1) and gift.ammo == said.get("ammo", -1):
+				right += 1
+			if gift:
+				gift.free()
+	_expect("each of the depot's crates of that kind holds its weapon and its rounds", crates >= 20 and right == crates, "%d of %d" % [right, crates])
+
+	print("a tank's shell and somebody on foot")
+	await _load("12_COMM3")
+	var tank: Fighter = null
+	for o: Dictionary in world.objects:
+		if str(o["class"]) == "FALLEN_Ruin150":
+			tank = _stand(o, 10.0)
+			break
+	_expect("the tank in the yard is full size and fires a Juggernaut, at somebody on foot", tank != null and tank._size == 1.0 and tank.machine and tank.arm == 5 and not stage.mechs)
+	tank._aim = 0.0
+	tank.target = player
+	player.armour = 0.0
+	var before := player.health
+	tank._shoot()
+	await _wait(0.8)
+	var due: float = Arms.of(5).damage * 0.5 * Fighter.GIANT_HARM
+	_expect("its shell takes %.0f, what a mech's weapon does to a body on foot" % due, is_equal_approx(before - player.health, due), "%.1f" % (before - player.health))
+	_expect("which whoever is whole lives through; at full strength it killed through health and armour", due < 100.0 and Arms.of(5).damage * 0.5 > 150.0)
+	tank.queue_free()
+	var man := _place({}, 8.0)
+	man.set_physics_process(false)
+	man._aim = 0.0
+	man.target = player
+	before = player.health
+	man._shoot()
+	await _wait(0.6)
+	_expect("a soldier's rifle does what it did", is_equal_approx(before - player.health, Arms.of(15).damage * 0.5), "%.1f" % (before - player.health))
+
+	print("the man in the last mech")
+	await _load("36_KATO_CENTER", true)
+	var gone: Array[String] = []
+	stage.leaving.connect(func(level: String, _start: String, _briefing: String) -> void: gone.append(level))
+	var found := _named("ryo")
+	var mech: Fighter = found[0] if found.size() == 1 else null
+	_expect("Ryo waits in an Enforcer five times a man's size, with 10000 and 10000", mech != null and mech.kind == "Enforcer" and mech._size == 5.0 and mech.full == 10000.0 and mech.armour == 10000.0)
+	if mech == null:
+		return
+	_expect("in Shogo's colours, not the player's", _skin("SKINS/ENEMIES/ENFORCER_SHOGO.DTX") != null and mech.view.body.material_override == _skin("SKINS/ENEMIES/ENFORCER_SHOGO.DTX"))
+	where = mech.global_position
+	mech.hurt(1e6, where, player)
+	await _wait(0.5)
+	found = _named("ryo")
+	var pilot: Fighter = found[0] if found.size() == 1 else null
+	_expect("when it falls he stands there himself", pilot != null and pilot != mech and pilot.kind == "Ryo" and pilot._size == 1.0 and pilot.global_position.distance_to(where) < 8.0)
+	if pilot == null:
+		return
+	_expect("with the 2000 and 1000 the level gives him", pilot.full == 2000.0 and pilot.armour == 1000.0, "%.0f %.0f" % [pilot.full, pilot.armour])
+	_expect("the level is not over yet", gone.is_empty())
+	pilot.hurt(1e6, pilot.global_position, player)
+	await _wait(17.0)
+	_expect("his death ends it: the way to the last scene opens", gone == ["end"], str(gone))
+
+	await _load("37_GABRIEL", true)
+	found = _named("tenma3")
+	mech = found[0] if found.size() == 1 else null
+	_expect("in the other ending he sits in a Tenma with 10000 and 10000, among mechs", mech != null and mech.kind == "Tenma" and mech.full == 10000.0 and mech.armour == 10000.0 and stage.mechs)
+	if mech == null:
+		return
+	where = mech.global_position
+	mech.hurt(1e6, where, player)
+	await _wait(0.5)
+	found = _named("ryo")
+	pilot = found[0] if found.size() == 1 else null
+	_expect("and climbs out a fifth the size of the mechs, with 1000 and 2000", pilot != null and pilot.kind == "Ryo" and pilot._size == Stage.SMALL and pilot.full == 1000.0 and pilot.armour == 2000.0)
+	if pilot == null:
+		return
+	_expect("without a weapon, as the level says", pilot.arm == Arms.NONE)
+	await _wait(1.5)
+	_expect("the level tells him to retreat, and he runs", pilot.mood == Fighter.Mood.PANIC)
+	# He climbed out against the wall of the place. Another like him, in the open, shows which way that is.
+	var item := ""
+	for o: Dictionary in world.objects:
+		if str(o.get("Name", "")) == "tenma3":
+			item = str(o.get("SpawnItem", ""))
+	var other := stage.make_thing(item.replace("Name ryo", "Name another").replace("ryodead", ""), _spot(5.0) + Vector3.UP * 0.3) as Fighter
+	_expect("another like him can be made from the level's own words", other != null and other.kind == "Ryo" and other._size == Stage.SMALL)
+	if other:
+		other.receive("Script;SetState RETREATING;", null)
+		await _wait(0.3)
+		var apart := other.global_position.distance_to(player.global_position)
+		await _wait(4.0)
+		_expect("away from the player", other.mood == Fighter.Mood.PANIC and other.global_position.distance_to(player.global_position) > apart + 1.0, "%.1f m to %.1f m" % [apart, other.global_position.distance_to(player.global_position)])
+		other.queue_free()
+	_expect("who is told to stomp on him", stage.story.objectives.get(1151) == false and stage.texts.line(1151.0).begins_with("Stomp on that little maggot"), str(stage.story.objectives))
+	_expect("nobody else has come yet", _named("toshiro").is_empty())
+	pilot.hurt(1e6, pilot.global_position, player)
+	await _wait(5.0)
+	_expect("his death starts the last scene, in which Toshiro arrives", _named("toshiro").size() == 1)
+	Settings.values.blast_force = true
+	Settings.values.critical_hits = true
+
+## Waits for a level of the whole game to be played and returns its player, who is not the one that left.
+func _playing(not_this: int) -> Player:
+	for i in 6000:
+		await process_frame
+		for one in get_nodes_in_group("player"):
+			if one is Player and one.get_instance_id() != not_this and not one.is_queued_for_deletion() and one.hud and one.stage:
+				await _wait(0.3)
+				return one
+	return null
+
+## Leaves the level as through its exit. Returns the player of the next.
+func _go(from: Player, level: String) -> Player:
+	var id := from.get_instance_id()
+	from.stage.leaving.emit(level, "", "")
+	return await _playing(id)
+
+func _two_bodies() -> void:
+	print("weapons wait with their body")
+	for old: Node in [player, stage, builder]:
+		if old:
+			old.queue_free()
+	player = null
+	stage = null
+	builder = null
+	await _wait(0.2)
+	# Settings and progress of this run alone, and no program that enlarges textures.
+	var own: Array[String] = ["user://test_settings_game_%d.cfg" % OS.get_process_id(), "user://test_progress_game_%d.cfg" % OS.get_process_id()]
+	Settings.place = own[0]
+	Progress.place = own[1]
+	Enlarger.root = ProjectSettings.globalize_path("user://test_enlarged")
+	var main_script: GDScript = load("res://main.gd")
+	main_script.journey = {"level": "08_AIRSHAFTS", "start": "", "briefing": "", "bag": {}, "story": {}}
+	var main: Node = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	current_scene = main # leaving a level loads the next, as in the game
+	var mech := await _playing(0)
+	_expect("the way starts in a mech with its pulse rifle", mech != null and mech.most >= 1000.0 and mech.arsenal.owned == {10: -1, 0: Arsenal.MECH_ROUNDS})
+	if mech == null:
+		return
+	mech.arsenal.add(3, 7) # a Bullgut found on the way
+	await _wait(3.0)
+	mech.arsenal.owned[0] = 3 # the rifle all but empty
+	mech.health = 400.0
+	mech.armour = 100.0
+	var foot := await _go(mech, "09_COMM1")
+	_expect("on foot in the next level the player is whole", foot != null and foot.most < 1000.0 and foot.health == 100.0 and foot.armour == 50.0)
+	if foot == null:
+		return
+	_expect("and has what somebody on foot starts with, nothing of the mech's", foot.arsenal.owned == {20: -1, 13: 50}, str(foot.arsenal.owned))
+	foot.arsenal.add(14, 7)
+	await _wait(3.0)
+	foot.health = 40.0
+	foot.armour = 20.0
+	foot = await _go(foot, "10_COMM2")
+	_expect("from one level on foot to the next, health and armour go along", foot != null and foot.health == 40.0 and foot.armour == 20.0)
+	if foot == null:
+		return
+	_expect("and so does the shotgun, in hand", foot.arsenal.owned.get(14) == 7 and foot.arsenal.held == 14, str(foot.arsenal.owned))
+	foot.health = 10.0
+	mech = await _go(foot, "14_MARITROPA1")
+	_expect("back in the mech, the mech is whole", mech != null and mech.most >= 1000.0 and mech.health == 1000.0 and mech.armour == 1000.0)
+	if mech == null:
+		return
+	_expect("the Bullgut is the mech's still, with its seven missiles, and in hand", mech.arsenal.owned.get(3) == 7 and mech.arsenal.held == 3, str(mech.arsenal.owned))
+	_expect("the rifle is not handed back emptier than a fresh mech's", mech.arsenal.owned.get(0) == Arsenal.MECH_ROUNDS)
+	_expect("and nothing carried on foot came along", not mech.arsenal.owned.has(14) and not mech.arsenal.owned.has(13))
+	foot = await _go(mech, "15_DEPOT")
+	_expect("on foot again, and whole again", foot != null and foot.most < 1000.0 and foot.health == 100.0 and foot.armour == 50.0)
+	if foot == null:
+		return
+	_expect("with the shotgun and its seven shells, and nothing of the mech's", foot.arsenal.owned.get(14) == 7 and not foot.arsenal.owned.has(3), str(foot.arsenal.owned))
+	var left: Dictionary = main_script.journey.get("left", {})
+	_expect("what each body was left with goes along from level to level", left.has("mech") and left.has("foot") and left.get("mech", {}).get("owned", {}).get(3) == 7)
+	Progress.keep(main_script.journey.duplicate(true), "Depot")
+	var back := Progress.journey("15_DEPOT")
+	_expect("and a kept game brings it back from its file", back.get("left", {}).get("mech", {}).get("owned", {}).get(3, 0) == 7 and back.get("left", {}).get("foot", {}).get("owned", {}).get(14, 0) == 7, str(back.get("left", {})))
+	var as_it_was: Dictionary = foot.arsenal.owned.duplicate()
+	foot.unpack({"mech": true, "health": 5.0, "armour": 5.0, "owned": {3: 1}, "held": 3, "last": -1})
+	_expect("a game kept before this one, which knows of nothing left behind, starts its level as it did", foot.arsenal.owned == as_it_was and foot.health == 100.0 and foot.armour == 50.0)
+	main_script.journey = {}
+	if current_scene:
+		current_scene.queue_free()
+	await _wait(0.2)
+	for path in own:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

@@ -8,13 +8,17 @@ extends SceneTree
 ## expected one or be thrown away; pictures that lie in the folder must be
 ## used without any program, with a look through the levels that says whether
 ## some are missing; and removing must take everything of the feature and
-## nothing else.
+## nothing else. A program that hangs, breaks off or draws black is tried with
+## a stand-in that really runs, a shell script, where there is a shell: it must
+## be stopped with the game, be left alone after it failed, and cost no picture
+## its place.
 ## Usage: godot --headless --fixed-fps 60 --path shogokai -s tests/check_enlarged.gd -- <game folder>
 
 const LEVEL := "MULTI/OF_SEC1"
 var failed := 0
 var home := ""
 var runs := 0
+var special := PackedStringArray(["", ""]) ## a see-through texture and a glowing one
 
 func _init() -> void:
 	Player.register_actions()
@@ -38,9 +42,33 @@ func _plainly(from: String, to: String) -> bool:
 		image.save_webp(to.path_join(one.get_basename() + ".webp"))
 	return true
 
+## A program that breaks off in the middle.
 func _broken(_from: String, _to: String) -> bool:
 	runs += 1
 	return false
+
+## One that goes through all it was given and leaves the first out.
+func _leaves_out(from: String, to: String) -> bool:
+	runs += 1
+	var all := DirAccess.get_files_at(from)
+	for i in range(1, all.size()):
+		var image := Image.load_from_file(from.path_join(all[i]))
+		image.resize(image.get_width() * Enlarger.TIMES, image.get_height() * Enlarger.TIMES, Image.INTERPOLATE_NEAREST)
+		image.save_webp(to.path_join(all[i].get_basename() + ".webp"))
+	return true
+
+## Textures of the game that are worth enlarging and have no large picture yet, each with other dots than the rest.
+func _lacking(files: GameFiles, count: int) -> PackedStringArray:
+	var found := PackedStringArray()
+	var names := {}
+	for one in files.list("DTX"):
+		var data := files.read(one)
+		if Enlarger.worth(data) and not Enlarger.has(data) and not names.has(Enlarger.name_of(data)) and DtxTexture.decode(data) != null:
+			names[Enlarger.name_of(data)] = true
+			found.append(one)
+			if found.size() == count:
+				break
+	return found
 
 ## A texture file's worth of nonsense with the right header.
 func _made_up(w: int, h: int) -> PackedByteArray:
@@ -76,9 +104,13 @@ func _run() -> void:
 	Settings.values.enlarged = false
 	_expect("and off with the switch", not Enlarger.on())
 	Settings.values.enlarged = true
+	_alike()
 	await _pictures(files)
 	await _level(files, game)
+	await _in_hand(files, game)
 	await _failing(files)
+	await _program(files)
+	await _folders()
 	_needs(files)
 	await _without(files)
 	await _menu(files)
@@ -156,7 +188,7 @@ func _special(files: GameFiles) -> PackedStringArray:
 	return found
 
 func _pictures(files: GameFiles) -> void:
-	var special := _special(files)
+	special = _special(files)
 	_expect("the game has a see-through texture and a glowing one to try", special[0] != "" and special[1] != "", str(special))
 	var plain := "TEXTURES/LAYOUTS/9)COMMCENTER/COMMCENTER_02.DTX"
 	var paths := PackedStringArray([plain, special[0], special[1], plain, "TEXTURES/NOT_THERE.DTX"])
@@ -173,6 +205,12 @@ func _pictures(files: GameFiles) -> void:
 	_expect("the large picture is four times the small one", large != null and large.get_size() == small.get_size() * Enlarger.TIMES)
 	_expect("and is cut back to where the small one lay", large != null and _same_dots(large, small))
 	_expect("a plain picture has no glow kept", Enlarger.fetch(data, true) == null)
+	var known := files.memo.size()
+	var name := Enlarger.name_in(files, plain)
+	_expect("a texture among the game's files has the kept name of what is in it", name == Enlarger.name_of(data) and Enlarger.keeps(files, plain))
+	_expect("worked out once, however it is spelt", Enlarger.name_in(files, plain.to_lower().replace("/", "\\")) == name and files.memo.size() == known)
+	_expect("and a picture is found by that name too", Enlarger.fetch(data, false, name) != null and Enlarger.fetch(data, false, "0".repeat(32)) == null)
+	_expect("what is not there or not worth it has none", Enlarger.name_in(files, "TEXTURES/NOT_THERE.DTX") == "" and not Enlarger.keeps(files, "TEXTURES/NOT_THERE.DTX"))
 	data = files.read(special[0])
 	small = DtxTexture.decode(data)
 	large = Enlarger.fetch(data)
@@ -253,31 +291,309 @@ func _level(files: GameFiles, _game: String) -> void:
 		and Vector2(small_builder.materials._picture(path, false).get_size()) == size and small_builder.materials.plain.is_empty())
 	small_builder.queue_free()
 	Settings.values.enlarged = true
+	var behind := LevelBuilder.new() # as the view behind the menu is built
+	behind.small_pictures = true
+	root.add_child(behind)
+	behind.build(world, files, LEVEL)
+	_expect("a level that is told to is drawn small with the switch on", Enlarger.on() and not behind.materials.enlarging
+		and Vector2(behind.materials._picture(path, false).get_size()) == size and behind.materials.plain.is_empty())
+	var aloft := "TEXTURES/LAYOUTS/9)COMMCENTER/COMMCENTER_02.DTX" # not one of this level's
+	var in_sky: StandardMaterial3D = behind.materials._make(aloft, 0, "", "", true)
+	_expect("a picture in the sky gets no relief, which the sky never shows", in_sky.albedo_texture != null and not in_sky.normal_enabled and in_sky.normal_texture == null
+		and not behind.materials._drawn_as.has("relief|" + aloft))
+	var shining: StandardMaterial3D = behind.materials._make(aloft, WorldFile.SURFACE_BRIGHT, "", "", false)
+	_expect("the same picture on a wall has one", shining.normal_enabled and shining.normal_texture != null and behind.materials._drawn_as.has("relief|" + aloft))
+	behind.queue_free()
+
+## The weapon in the hand draws with a copy of its skin's material. Its skin is
+## enlarged with the level's cast, behind the loading screen, when the weapon
+## is in the hand already.
+func _in_hand(files: GameFiles, game: String) -> void:
+	var sounds := GameFiles.new()
+	sounds.mount_archive(game.path_join("SOUND.REZ"))
+	var world := WorldFile.new()
+	world.parse(files.read("WORLDS/%s.DAT" % LEVEL))
+	var builder := LevelBuilder.new()
+	root.add_child(builder)
+	builder.build(world, files, LEVEL)
+	var stage := Stage.new()
+	root.add_child(stage)
+	stage.setup(files, builder, world, sounds)
+	for i in 3:
+		await physics_frame
+	var player := Player.new()
+	player.setup(builder.spawn, builder.spawn_body)
+	root.add_child(player)
+	player.arm(stage, stage.mechs)
+	for i in 30:
+		await physics_frame
+	var library := builder.materials
+	var arsenal := player.arsenal
+	var gun: ShaderMaterial = arsenal.view.body.material_override if arsenal.view else null
+	var skin: ShaderMaterial = arsenal._skin
+	_expect("the weapon in the hand draws with a copy of its skin's material", gun != null and skin != null and gun != skin and gun.get_shader_parameter("in_hand") == true)
+	if gun == null or skin == null:
+		return
+	var small: Texture2D = gun.get_shader_parameter("image")
+	_expect("small at first: nobody has held it before", small != null and small == skin.get_shader_parameter("image") and not library.plain.is_empty(), str(library.plain.keys()))
+	var made: int = await Enlarger.fill(files, PackedStringArray(library.plain.keys()), self)
+	library.refresh()
+	var large: Texture2D = skin.get_shader_parameter("image")
+	_expect("once its skin is enlarged, the skin's material shows the large picture", made > 0 and large != small and large.get_size() == small.get_size() * Enlarger.TIMES, "%d made" % made)
+	_expect("and the copy in the hand still the small one", gun.get_shader_parameter("image") == small)
+	arsenal.redress()
+	var same := true
+	for part in MaterialLibrary.DRESS:
+		same = same and gun.get_shader_parameter(part) == skin.get_shader_parameter(part)
+	_expect("until it is given what its skin has by now: picture, relief and glow", same and gun.get_shader_parameter("image") == large and gun.get_shader_parameter("in_hand") == true and "image" in MaterialLibrary.DRESS)
+	for one: Node in [player, stage, builder]:
+		one.queue_free()
+	await process_frame
 
 func _failing(files: GameFiles) -> void:
-	Enlarger.runner = _broken
-	var path := ""
-	for one in files.list("DTX"):
-		if Enlarger.worth(files.read(one)) and not Enlarger.has(files.read(one)):
-			path = one
-			break
+	var two := _lacking(files, 2)
+	var path := two[0]
 	var before := Enlarger.kept()
+	var given_up := Enlarger._given_up.size()
+	Enlarger.runner = _broken
 	runs = 0
-	var made: int = await Enlarger.fill(files, PackedStringArray([path]), self)
-	_expect("a program that fails leaves the picture as it is", made == 0 and runs == 1 and Enlarger.kept() == before and Enlarger.fetch(files.read(path)) == null)
+	var made: int = await Enlarger.fill(files, two, self)
+	_expect("a program that breaks off leaves the pictures as they are", made == 0 and runs == 1 and Enlarger.kept() == before and Enlarger.fetch(files.read(path)) == null)
+	_expect("none of them counts as failed: nobody knows which it never came to", Enlarger._given_up.size() == given_up)
+	_expect("the program is out of order, and nothing is left of its work", Enlarger.out_of_order and not DirAccess.dir_exists_absolute(home.path_join("work")))
 	var library := MaterialLibrary.new(files)
 	var drawn := library._picture(path, false)
 	_expect("and the game draws the small one", Vector2(drawn.get_size()) == library.texture_size(path) and library.plain.has(path))
-	made = await Enlarger.fill(files, PackedStringArray([path]), self)
-	_expect("it is not tried again in the same game", made == 0 and runs == 1)
+	made = await Enlarger.fill(files, two, self)
+	_expect("it is not started again in the same game", made == 0 and runs == 1)
+	var menu := Menu.new()
+	root.add_child(menu)
+	await process_frame
+	menu.go("graphics")
+	await process_frame
+	_expect("and the menu says so", _said(menu).contains("The program stopped before it was done"))
+	menu.queue_free()
+	Enlarger.out_of_order = false # as when the game is started anew
+	Enlarger.runner = _leaves_out
+	made = await Enlarger.fill(files, two, self)
+	_expect("a program that goes through them all and leaves one out is in order", made == 1 and runs == 2 and not Enlarger.out_of_order)
+	_expect("the one it left out is given up", Enlarger._given_up.size() == given_up + 1 and Enlarger.kept() == before + 1)
+	made = await Enlarger.fill(files, two, self)
+	_expect("and not tried again in the same game", made == 0 and runs == 2)
+	Enlarger._given_up.clear() # as when the game is started anew
 	Enlarger.runner = _plainly
-	Enlarger._given_up.clear()
-	made = await Enlarger.fill(files, PackedStringArray([path]), self)
+	made = await Enlarger.fill(files, two, self)
+	_expect("in the next game it is", made == 1 and runs == 3 and Enlarger.kept() == before + 2)
 	var kept_at := Enlarger._kept(Enlarger.name_of(files.read(path)))
 	FileAccess.open(kept_at, FileAccess.WRITE).store_string("spoilt")
-	_expect("a spoilt kept picture is thrown away", made == 1 and Enlarger.fetch(files.read(path)) == null and not FileAccess.file_exists(kept_at))
+	_expect("a spoilt kept picture is thrown away", Enlarger.fetch(files.read(path)) == null and not FileAccess.file_exists(kept_at))
 	made = await Enlarger.fill(files, PackedStringArray([path]), self)
 	_expect("and made anew", made == 1 and Enlarger.fetch(files.read(path)) != null)
+	var data := files.read(special[1])
+	var name := Enlarger.name_of(data)
+	_expect("the glowing texture has a picture and a glow kept", FileAccess.file_exists(Enlarger._kept(name)) and FileAccess.file_exists(Enlarger._kept(name, true)))
+	FileAccess.open(Enlarger._kept(name, true), FileAccess.WRITE).store_string("spoilt")
+	_expect("a spoilt glow is thrown away with the picture it belongs to", Enlarger.fetch(data, true) == null and not FileAccess.file_exists(Enlarger._kept(name, true))
+		and not FileAccess.file_exists(Enlarger._kept(name)) and not Enlarger.has(data))
+	made = await Enlarger.fill(files, PackedStringArray([special[1]]), self)
+	_expect("so that both are made anew", made == 1 and Enlarger.fetch(data) != null and Enlarger.fetch(data, true) != null)
+	FileAccess.open(Enlarger._kept(name), FileAccess.WRITE).store_string("spoilt")
+	_expect("and a spoilt picture takes its glow along", Enlarger.fetch(data) == null and not FileAccess.file_exists(Enlarger._kept(name, true)))
+	made = await Enlarger.fill(files, PackedStringArray([special[1]]), self)
+	_expect("for both to be made anew as well", made == 1 and Enlarger.fetch(data, true) != null)
+
+	# A texture the game cannot read, as a mod or a damaged file may hold.
+	var mod := home + "_mod"
+	DirAccess.make_dir_recursive_absolute(mod.path_join("TEXTURES"))
+	var cut := _made_up(64, 64)
+	cut[300] = 7 # not one the game has
+	cut.resize(DtxTexture.HEADER + DtxTexture.PALETTE + 40)
+	FileAccess.open(mod.path_join("TEXTURES/CUT.DTX"), FileAccess.WRITE).store_buffer(cut)
+	var modded := GameFiles.new()
+	modded.mount_folder(mod)
+	_expect("a texture cut short looks worth enlarging and cannot be read", modded.has("TEXTURES/CUT.DTX") and Enlarger.worth(cut) and DtxTexture.decode(cut) == null)
+	runs = 0
+	made = await Enlarger.fill(modded, PackedStringArray(["TEXTURES/CUT.DTX"]), self)
+	_expect("it starts no program", made == 0 and runs == 0 and not Enlarger.out_of_order and not DirAccess.dir_exists_absolute(home.path_join("work")))
+	_expect("and is not looked at again", Enlarger._given_up.has(Enlarger.name_of(cut)))
+	made = await Enlarger.fill(modded, PackedStringArray(["TEXTURES/CUT.DTX", "TEXTURES/CUT.DTX"]), self)
+	_expect("at the next load neither", made == 0 and runs == 0)
+	Enlarger._given_up.clear()
+	DirAccess.remove_absolute(mod.path_join("TEXTURES/CUT.DTX"))
+	DirAccess.remove_absolute(mod.path_join("TEXTURES"))
+	DirAccess.remove_absolute(mod)
+
+## What the try-out asks of a picture the program made.
+func _alike() -> void:
+	var probe := Enlarger._probe()
+	var size := probe.get_size() * Enlarger.TIMES
+	var plainly: Image = probe.duplicate()
+	plainly.resize(size.x, size.y, Image.INTERPOLATE_NEAREST)
+	_expect("a picture enlarged dot for dot is like what it was made of", Enlarger.alike(plainly, probe))
+	var softly: Image = probe.duplicate()
+	softly.resize(size.x, size.y, Image.INTERPOLATE_LANCZOS)
+	_expect("so is one enlarged softly", Enlarger.alike(softly, probe))
+	var black := Image.create(size.x, size.y, false, Image.FORMAT_RGB8)
+	_expect("a black one is not", not Enlarger.alike(black, probe))
+	var grey := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+	grey.fill(Color(0.5, 0.5, 0.5))
+	_expect("nor a grey one", not Enlarger.alike(grey, probe))
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 5
+	var noise := Image.create(size.x, size.y, false, Image.FORMAT_RGB8)
+	for y in size.y:
+		for x in size.x:
+			noise.set_pixel(x, y, Color(dice.randf(), dice.randf(), dice.randf()))
+	_expect("nor noise", not Enlarger.alike(noise, probe))
+	var turned: Image = plainly.duplicate()
+	turned.rotate_180()
+	_expect("nor the picture upside down", not Enlarger.alike(turned, probe))
+	var odd := Image.create(100, 100, false, Image.FORMAT_RGB8)
+	_expect("nor one of another shape", not Enlarger.alike(odd, probe))
+
+## How often the stand-in program was started.
+func _starts() -> int:
+	return FileAccess.get_file_as_string(home.path_join("program/runs.log")).count("run")
+
+func _mode(what: String) -> void:
+	FileAccess.open(home.path_join("program/mode"), FileAccess.WRITE).store_string(what)
+
+## Waits for the program to be at work and returns its process.
+func _at_work() -> int:
+	for i in 600:
+		if Enlarger._running > 0:
+			return Enlarger._running
+		await process_frame
+	return 0
+
+## True once a process is no more. Asked of the system: the game has let go of it.
+func _gone(id: int) -> bool:
+	for i in 120:
+		if OS.execute("/bin/kill", PackedStringArray(["-0", str(id)])) != 0:
+			return true
+		await process_frame
+	return false
+
+## A program that really runs: a shell script under the fetched program's
+## name, which does what the file beside it says.
+func _program(files: GameFiles) -> void:
+	if OS.get_name() == "Windows" or Enlarger.package().is_empty():
+		print("  --   no shell here: the stand-in program is not run")
+		return
+	Enlarger.runner = Callable()
+	var into := home.path_join("program")
+	DirAccess.make_dir_recursive_absolute(into.path_join("models"))
+	for one in Enlarger.MODEL_FILES:
+		FileAccess.open(into.path_join(one), FileAccess.WRITE).store_string("not a model")
+	var probe := Enlarger._probe()
+	var good: Image = probe.duplicate()
+	good.resize(probe.get_width() * Enlarger.TIMES, probe.get_height() * Enlarger.TIMES, Image.INTERPOLATE_NEAREST)
+	good.save_webp(into.path_join("good.webp"))
+	Image.create(probe.get_width() * Enlarger.TIMES, probe.get_height() * Enlarger.TIMES, false, Image.FORMAT_RGB8).save_webp(into.path_join("black.webp"))
+	var script := "\n".join(PackedStringArray(["#!/bin/sh", "here=$(dirname \"$0\")", "echo run >> \"$here/runs.log\"", "out=",
+		"while [ $# -gt 0 ]; do", "  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; fi", "  shift", "done",
+		"case \"$(cat \"$here/mode\")\" in", "  good) cp \"$here/good.webp\" \"$out/probe.webp\" ;;", "  black) cp \"$here/black.webp\" \"$out/probe.webp\" ;;",
+		"  hang) exec sleep 300 ;;", "  crash) exit 3 ;;", "esac", "exit 0", ""]))
+	FileAccess.open(Enlarger.program(), FileAccess.WRITE).store_string(script)
+	FileAccess.set_unix_permissions(Enlarger.program(), 493) # rwxr-xr-x
+	_expect("a stand-in program is in place", Enlarger.installed() and Enlarger.on())
+	var work := home.path_join("work")
+
+	_mode("good")
+	var worked: bool = await Enlarger.try_out(self)
+	_expect("a program that enlarges the try-out picture is taken to work", worked and _starts() == 1 and not DirAccess.dir_exists_absolute(work))
+	_mode("black")
+	worked = await Enlarger.try_out(self)
+	_expect("one that writes a black picture of the right size is not", not worked and _starts() == 2)
+	_mode("crash")
+	worked = await Enlarger.try_out(self)
+	_expect("nor one that breaks off", not worked and _starts() == 3 and not DirAccess.dir_exists_absolute(work))
+
+	_mode("hang")
+	var answer := [null]
+	var trying := func() -> void: answer[0] = await Enlarger.try_out(self)
+	trying.call()
+	var id: int = await _at_work()
+	_expect("a program that hangs is at work on the try-out", id > 0 and OS.is_process_running(id) and DirAccess.dir_exists_absolute(work) and answer[0] == null)
+	var stops := Enlarger._stops
+	Enlarger.stop() # the menu's "Stop"
+	var gone: bool = await _gone(id)
+	for i in 5:
+		await process_frame
+	_expect("Stop ends the try-out and the program", gone and answer[0] == false and Enlarger._running == 0 and Enlarger._stops == stops + 1 and not DirAccess.dir_exists_absolute(work))
+
+	var lacking := _lacking(files, 1)
+	var given_up := Enlarger._given_up.size()
+	var kept := Enlarger.kept()
+	answer = [null]
+	var filling := func() -> void: answer[0] = await Enlarger.fill(files, lacking, self)
+	filling.call()
+	id = await _at_work()
+	_expect("it is at work on a level's pictures", id > 0 and OS.is_process_running(id) and DirAccess.get_files_at(work.path_join("in")).size() == 1)
+	Enlarger.halt() # as when the game is closed
+	gone = await _gone(id)
+	for i in 5:
+		await process_frame
+	_expect("closing the game stops the program and clears its work away", gone and answer[0] == 0 and Enlarger._running == 0 and not DirAccess.dir_exists_absolute(work))
+	_expect("which is no fault of the program's and costs no picture its place", not Enlarger.out_of_order and Enlarger._given_up.size() == given_up and Enlarger.kept() == kept)
+
+	Enlarger.patience = 1.0
+	var starts := _starts()
+	var began := Time.get_ticks_msec()
+	var made: int = await Enlarger.fill(files, lacking, self)
+	var took := (Time.get_ticks_msec() - began) / 1000.0
+	_expect("left alone, a program that hangs is stopped when the wait for a picture is over", made == 0 and _starts() == starts + 1 and took >= 1.0 and took < 30.0 and Enlarger._running == 0, "%.1f s" % took)
+	_expect("it is out of order, and no picture counts as failed", Enlarger.out_of_order and Enlarger._given_up.size() == given_up and not DirAccess.dir_exists_absolute(work))
+	began = Time.get_ticks_msec()
+	made = await Enlarger.fill(files, lacking, self)
+	_expect("the cast of the level and the next level do not wait for it again", made == 0 and _starts() == starts + 1 and Time.get_ticks_msec() - began < 500)
+	Enlarger.patience = Enlarger.STUCK
+	Enlarger.out_of_order = false
+	_mode("crash")
+	made = await Enlarger.fill(files, lacking, self)
+	_expect("a program that breaks off at once is out of order as well", made == 0 and _starts() == starts + 2 and Enlarger.out_of_order and Enlarger._given_up.size() == given_up)
+	Enlarger.out_of_order = false
+	Enlarger._empty(into)
+	_expect("the stand-in is taken away again", not Enlarger.installed() and not DirAccess.dir_exists_absolute(into))
+	Enlarger.runner = _plainly
+
+## Where the program and its pictures would go is found by trying.
+func _folders() -> void:
+	if OS.get_name() == "Windows":
+		print("  --   folders are not locked here")
+		return
+	var base := home + "_folders"
+	DirAccess.make_dir_recursive_absolute(base.path_join("locked"))
+	var free := base.path_join("free")
+	var own := base.path_join("own")
+	_expect("a folder that can be made is the one to use", Enlarger.usable(free, own) == free)
+	_expect("and asking leaves nothing behind", not DirAccess.dir_exists_absolute(free) and not DirAccess.dir_exists_absolute(own))
+	var locked := base.path_join("locked")
+	FileAccess.set_unix_permissions(locked, 365) # r-xr-xr-x
+	var inside := locked.path_join("enlarged-textures")
+	_expect("where the game's folder cannot be written to, the player's own is used", Enlarger.usable(inside, own) == own and not DirAccess.dir_exists_absolute(own))
+	_expect("a folder that is there and cannot be written to stays the one in use, and nothing can be added", Enlarger.usable(locked, own) == "")
+	_expect("with nowhere to write there is none", Enlarger.usable(inside, "") == "" and Enlarger.usable(inside, locked.path_join("other")) == "")
+	Enlarger.root = inside
+	Enlarger.runner = Callable()
+	Settings.values.enlarged = false
+	_expect("the question is asked about the folder that would be used", Enlarger.destination() == "")
+	var menu := Menu.new()
+	root.add_child(menu)
+	await process_frame
+	menu.go("enlarge")
+	await process_frame
+	var buttons := menu.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return not b.is_queued_for_deletion())
+	_expect("with no folder to write to the page says so and offers no download", _said(menu).contains(Enlarger.CANNOT_WRITE) and _said(menu).contains(inside)
+		and buttons.size() == 1 and buttons[0].text == "Back" and not DirAccess.dir_exists_absolute(inside))
+	menu.queue_free()
+	Enlarger.root = home
+	_expect("in a folder that can be written to it is that folder", Enlarger.destination() == home)
+	Enlarger.runner = _plainly
+	Settings.values.enlarged = true
+	FileAccess.set_unix_permissions(locked, 493)
+	DirAccess.remove_absolute(locked)
+	DirAccess.remove_absolute(base)
 
 func _needs(files: GameFiles) -> void:
 	Enlarger.note(PackedStringArray(["skins\\props\\crate1.dtx", "SKINS/PROPS/CRATE1.DTX", "Sprites\\A.spr"]))
@@ -287,6 +603,10 @@ func _needs(files: GameFiles) -> void:
 	var world := WorldFile.new()
 	world.parse(files.read("WORLDS/%s.DAT" % LEVEL))
 	_expect("and wanted by the next level", "SKINS/PROPS/CRATE1.DTX" in Enlarger.wanted(world, files))
+	Settings.values.enlarged = false
+	Enlarger.note(PackedStringArray(["SKINS/PROPS/BARREL.DTX"]))
+	_expect("nothing is remembered while it is switched off", Enlarger.needs().size() == 2)
+	Settings.values.enlarged = true
 
 func _button(menu: Menu, text: String) -> Button:
 	for one: Button in menu.find_children("*", "Button", true, false):
@@ -322,6 +642,13 @@ func _asks() -> void:
 	_expect("declining is the first choice", not has_pack or menu.find_children("*", "Button", true, false)[0].text == "Not now")
 	_button(menu, "Not now" if has_pack else "Back").pressed.emit()
 	_expect("declining leaves it off and fetches nothing", menu.page == "graphics" and not Settings.values.enlarged and not Enlarger.installed())
+	Settings.values.enlarged = true # as chosen once, before the folder was taken away by hand
+	menu.go("graphics")
+	await process_frame
+	_expect("with nothing in the folder the switch reads Off, whatever was once chosen", _button(menu, "enlarged").text == "Off" and not Enlarger.on()
+		and _said(menu).contains("It was switched on, but neither the program nor any of its pictures"))
+	_button(menu, "enlarged").pressed.emit()
+	_expect("and one press asks, as it did the first time", not has_pack or menu.page == "enlarge")
 	menu.queue_free()
 	Settings.values.enlarged = true
 
@@ -476,6 +803,8 @@ func _removal() -> void:
 	_expect("removing takes the pictures, the list and the folder, and switches off",
 		not DirAccess.dir_exists_absolute(home) and not Settings.values.enlarged and Enlarger.kept() == 0 and Enlarger.needs().is_empty())
 	_expect("and what a look had counted", Enlarger.found.is_empty() and not Enlarger.complete())
+	Enlarger.note(PackedStringArray(["SKINS/PROPS/CRATE1.DTX"])) # as a level still in play does when it draws something new
+	_expect("a level still in play does not bring the folder back", not DirAccess.dir_exists_absolute(home) and Enlarger.needs().is_empty())
 	_expect("and leaves what lies beside it", FileAccess.file_exists(beside))
 	DirAccess.remove_absolute(beside)
 	menu.queue_free()
