@@ -9,6 +9,9 @@ const BAKED := 2.6
 ## The same for places under a sun that no cloud shadow darkens: in the sun's shade, and in the sun.
 const CLEAR_SHADED := 2.4
 const CLEAR_SUNNY := 2.8
+## What shiny metal mirrors. Every level names this one as its EnvironmentMap; the original
+## multiplies the skin by it where the skin's mask is dark, tried with a black and a white one.
+const CHROME := "TEXTURES/CHROME.DTX"
 const FALLBACK_SIZE := Vector2(64, 64)
 ## Texture pixels per second for one unit of a Pan rate. Measured by filming
 ## cloud drift in the original; the texture coordinates move backwards.
@@ -49,6 +52,8 @@ func floor_kind(path: String) -> int:
 func is_metal(path: String) -> bool:
 	var name_of := path.replace("\\", "/").get_file().to_lower()
 	return floor_kind(path) / 10 == 2 and not ["crete", "uptown", "brick", "stone", "slum", "wood", "tabletop"].any(func(w: String) -> bool: return w in name_of)
+
+var _chrome: Texture2D
 
 func _init(files: GameFiles) -> void:
 	_files = files
@@ -338,10 +343,16 @@ func model_material(path: String) -> Material:
 	m.shader = preload("res://engine/models/model.gdshader")
 	if path != "" and _image(path):
 		_dress(m, path)
+	if _chrome == null and _image(CHROME):
+		_chrome = _texture(_image(CHROME), false)
+	if _chrome:
+		m.set_shader_parameter("chrome", _chrome)
 	m.set_shader_parameter("veil", Vector4(veil.r, veil.g, veil.b, veil.a))
-	_place_in_light(m)
-	if not outdoor.is_empty():
-		m.set_shader_parameter("cloud_strength", outdoor.strength if outdoor.texture != "" else 0.0)
+	if outdoor.is_empty():
+		m.set_shader_parameter("baked_glow", BAKED)
+	else: # no cloud darkens a body: the light in BodyLight is all it has
+		m.set_shader_parameter("shaded", CLEAR_SHADED)
+		m.set_shader_parameter("sunny", CLEAR_SUNNY)
 	_materials[key] = m
 	return m
 
@@ -350,7 +361,7 @@ func _place_in_light(m: ShaderMaterial) -> void:
 	if outdoor.is_empty():
 		m.set_shader_parameter("baked_glow", BAKED)
 		return
-	if not outdoor.get("cloudy", true): # characters and props too
+	if not outdoor.get("cloudy", true):
 		m.set_shader_parameter("shaded", CLEAR_SHADED)
 		m.set_shader_parameter("sunny", CLEAR_SUNNY)
 	var cover := _image(outdoor.texture) if outdoor.texture != "" else null

@@ -53,19 +53,25 @@ func _look(level: String, world: WorldFile, builder: LevelBuilder) -> void:
 	for path: String in builder.materials.missing: # drawn white, as in the original
 		if path.replace("\\", "/").to_upper().begins_with("TEXTURES/"):
 			_note("lost", builder.materials.average_color(path).r > 0.99, level + " " + path)
-	var stage := Stage.new()
-	stage.light = FloorLight.new(world, {})
+	var bodies := BodyLight.new(world)
+	var empty := WorldFile.new()
 	for o in world.objects:
-		if o["class"] != "ObjectLight":
-			continue
-		var at := LevelBuilder.to_godot(o["Pos"])
-		var without := stage.light_at(at)
-		stage._model_lamps = [o]
-		var lit := stage.light_at(at)
-		var far := stage.light_at(at + Vector3.UP * (o["LightRadius"] * LevelBuilder.UNIT + 100.0))
-		stage._model_lamps = []
-		_note("model_lamps", lit.get_luminance() > without.get_luminance() + 0.05 and far.is_equal_approx(stage.light_at(at + Vector3.UP * (o["LightRadius"] * LevelBuilder.UNIT + 100.0))), level + " " + o["Name"])
-	stage.free()
+		if o["class"] in ["Light", "ObjectLight", "DirLight"] and o["LightRadius"] > 0.0:
+			# Each lamp alone: its whole colour where it hangs, half of it halfway to
+			# its radius whatever way it points, and nothing beyond.
+			var one := BodyLight.new(empty)
+			one.add(o)
+			var at := LevelBuilder.to_godot(o["Pos"])
+			var reach: float = o["LightRadius"] * LevelBuilder.UNIT
+			var color := LevelBuilder._color(o["LightColor"] if o.has("LightColor") else o["InnerColor"])
+			_note("body_lamps", one.lamps == 0 if not at.is_finite() else one.at(at).is_equal_approx(color) and one.at(at + Vector3.UP * reach * 0.5).is_equal_approx(Color(color * 0.5, 1.0))
+					and one.at(at + Vector3.LEFT * reach * 0.5).is_equal_approx(Color(color * 0.5, 1.0)) and one.at(at + Vector3.UP * reach * 1.01) == Color.BLACK, level + " " + o["Name"])
+	var asked := world.setting("AmbientLight").split_floats(" ", false)
+	_note("ambient", bodies.at(Vector3.ONE * 1e5).is_equal_approx(Color(asked[0] / 255.0, asked[1] / 255.0, asked[2] / 255.0) if asked.size() >= 3 else Color.BLACK), level)
+	for o in world.objects: # the levels are lit for this rule: hardly anybody stands in the dark, and none too brightly
+		if o.has("VisibleRange") and o["class"] != "Prop":
+			var here := bodies.at(LevelBuilder.to_godot(o["Pos"]))
+			_note("people_lit", here.get_luminance() > 0.04 and maxf(here.r, maxf(here.g, here.b)) <= 1.0, level + " " + o["Name"])
 	for m in world.models:
 		if m.name != "" and skies.has(m.name):
 			continue

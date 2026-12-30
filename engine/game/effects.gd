@@ -19,6 +19,7 @@ var _materials: MaterialLibrary
 var _files: GameFiles
 var _marks: Array[Node3D] = []
 var light: FloorLight ## the baked light of the level, for what is drawn without it
+var body_light: BodyLight ## and the light on things
 var pieces := 0 ## loose pieces now in the level
 var _mark_materials := {} ## one for each picture of a mark laid as a flat piece
 var _mark_sheet: PlaneMesh
@@ -731,8 +732,7 @@ func _throw_rubble(at: Vector3, away: Vector3, radius: float) -> void:
 func debris(place: Transform3D, room: Vector3, tone: Color, glass: bool, count: int) -> void:
 	if not _warming and (not Settings.values.get("impacts", true) or pieces + count > MAX_PIECES):
 		return
-	var floor_light := light.at(place.origin, true) if light else Color(0.5, 0.5, 0.5)
-	var level := Stage.STEADY + Stage.FROM_FLOOR * (floor_light.r + floor_light.g + floor_light.b) / 3.0
+	var level := (body_light.at(place.origin) if body_light else Color.WHITE).get_luminance() * BodyLight.MIDDLE
 	var sunless := _materials.outdoor.is_empty() # lit by the baked light, which a loose piece has none of
 	var m: Material
 	if glass or not sunless:

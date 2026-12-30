@@ -19,9 +19,6 @@ const PROPERTIES := {"name": "Name", "weaponid": "WeaponId", "state": "State", "
 	"deathtriggertarget": "DeathTriggerTarget", "deathtriggermessage": "DeathTriggerMessage", "scale": "Scale", "solid": "Solid",
 	"movetofloor": "MoveToFloor", "candamage": "CanDamage", "maxnumdebris": "MaxNumDebris", "weapontype": "WeaponType", "ammo": "Ammo",
 	"spawnitem": "SpawnItem"}
-const STEADY := 0.36 ## light that people and props get anywhere, measured on the hero's white belt
-const MODEL_LAMP := 0.5 ## strength of lamps for models only, measured on the docked airship
-const FROM_FLOOR := 0.25 ## and how much a bright floor adds
 const FORCE := 2.0 ## speed a blast gives at its middle: metres a second for each metre it reaches
 ## With "Critical hits": now and then a pull of the trigger that hits strikes far harder than the weapon does, and
 ## whoever fired gets some health back. The original had them, with its own line of text and its own sound; how
@@ -43,7 +40,7 @@ var models: ModelLibrary
 var sounds: SoundBox
 var effects: Effects
 var light: FloorLight
-var _model_lamps: Array = [] ## lamps that light only people and props
+var body_light: BodyLight ## and what people and things stand in
 ## True in levels played in a mech.
 var mechs := false
 var mech := "enforcer" ## which one
@@ -77,11 +74,12 @@ func setup(files: GameFiles, builder: LevelBuilder, world: WorldFile, sound_file
 		mech = Player.mech_for_mode(builder.start.get("PlayerMode", 2.0))
 	models = ModelLibrary.new(files, _materials)
 	light = FloorLight.new(world, {})
-	_model_lamps = world.objects.filter(func(o: Dictionary) -> bool: return o["class"] == "ObjectLight")
+	body_light = BodyLight.new(world)
 	sounds = SoundBox.new(sound_files)
 	add_child(sounds)
 	effects = Effects.new(files, _materials)
 	effects.light = light
+	effects.body_light = body_light
 	add_child(effects)
 	for one: Node in builder.get_children():
 		if one is DirectionalLight3D:
@@ -348,18 +346,9 @@ func surface(hit: Dictionary) -> int:
 			return floors[hit.face_index]
 	return 10
 
-## The light on a thing standing somewhere. The original lights people and props
-## white, whatever the colour of the room, and only a little brighter on a bright
-## floor. A touch of the floor's colour is ours, so that they sit in the room.
+## The light on a thing standing somewhere, see BodyLight.
 func light_at(place: Vector3) -> Color:
-	var floor_light := light.at(place, Settings.values.get("grounded", true))
-	var level := STEADY + FROM_FLOOR * (floor_light.r + floor_light.g + floor_light.b) / 3.0
-	var sum := Color(level, level, level * 1.03).lerp(floor_light, 0.1)
-	for lamp: Dictionary in _model_lamps:
-		var near := 1.0 - LevelBuilder.to_godot(lamp["Pos"]).distance_to(place) / maxf(lamp["LightRadius"] * LevelBuilder.UNIT, 0.01)
-		if near > 0.0:
-			sum += LevelBuilder._color(lamp["LightColor"]) * near * MODEL_LAMP
-	return Color(minf(sum.r, 1.0), minf(sum.g, 1.0), minf(sum.b, 1.0))
+	return body_light.at(place)
 
 ## Prepares sounds and pictures of a fight before it starts.
 func ready_effects(at: Vector3) -> void:

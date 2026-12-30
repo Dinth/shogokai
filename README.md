@@ -324,8 +324,8 @@ files and no screen. `check_events.gd` fires every trigger of every level;
 wall and pit; `check_media.gd` climbs every ladder, swims in every pool and hangs in
 every wind shaft; `check_looks.gd` tries the look of every weapon;
 `check_music.gd` plays every section of music and every change of mood;
-`check_views.gd` checks moving surfaces, glass, lost pictures, lamps that light only
-models, windows onto the sky, and things that ride along; `check_menu.gd` walks through
+`check_views.gd` checks moving surfaces, glass, lost pictures, how the lamps light
+people and things, windows onto the sky, and things that ride along; `check_menu.gd` walks through
 every page of the menus, a pause, and saved progress; `check_graphics.gd` tries the
 graphical improvements with each switch on and off; `check_gameplay.gd` does the same
 for hit location, explosion force, the enemies' tactics, the new weapon keys, weapon

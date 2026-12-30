@@ -350,6 +350,11 @@ func _people() -> void:
 			thing.free()
 	stage.mechs = was[0]
 	stage.mech = was[1]
+	if player.arsenal.view:
+		_expect("the weapon in the player's hand takes the light there", (player.arsenal.view.body.get_instance_shader_parameter("tint") as Color).is_equal_approx(stage.light_at(player.global_position)))
+	var pistol := stage.make("MODELS/PV_WEAPONS/COLT45_PV.ABC", PackedStringArray(["SKINS/WEAPONS/COLT45_PV_A.DTX"]))
+	_expect("and its shiny metal mirrors the original's chrome", (pistol.body.material_override as ShaderMaterial).get_shader_parameter("chrome") is Texture2D)
+	pistol.free()
 	_expect("a lamp adds nothing where the baked light is full", "* lamp_share * room" in (load("res://engine/world/baked.gdshaderinc") as ShaderInclude).code)
 
 	print("destroyed by a message")

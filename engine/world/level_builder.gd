@@ -532,6 +532,8 @@ func _add_lights(world: WorldFile) -> void:
 	stats.open_air_lamps = 0
 	for o in world.objects:
 		var lamp: Light3D
+		if not (o.get("Pos", Vector3.ZERO) as Vector3).is_finite(): # one lamp in 35_FORTRESS
+			continue
 		if o["class"] == "Light" or o["class"] == "ObjectLight":
 			var omni := OmniLight3D.new()
 			omni.omni_range = o["LightRadius"] * UNIT

@@ -5,10 +5,6 @@ extends Node3D
 const FOOT_ORDER := [20, 13, 14, 18, 15, 16, 17, 19, 21] ## the original's number keys
 const MECH_ORDER := [10, 0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12]
 
-## The original lights the held weapon the same grey in every room. A little of
-## the room's own light is mixed in here.
-const HAND_LIGHT := Color(0.5, 0.5, 0.52)
-
 var held := -1
 var last := -1 ## the one held before, for the key that swaps back
 var owned := {} ## weapon number to rounds left
@@ -248,7 +244,7 @@ func _eject(eye: Transform3D) -> void:
 	if shell:
 		var size := shell.kit.file.high - shell.kit.file.low
 		shell.scale = Vector3.ONE * (1.4 if Arms.of(held).mech else 0.9) / size[size.max_axis_index()]
-		shell.set_light(_stage.light.at(_player.global_position))
+		shell.set_light(_stage.light_at(_player.global_position))
 		_stage.effects.casing(shell, eye * Vector3(0.12, -0.08, -0.35), eye.basis * Vector3(1.4, 1.6, -0.2) + _player.velocity, 9.8)
 
 func _process(delta: float) -> void:
@@ -263,8 +259,9 @@ func _process(delta: float) -> void:
 	# Back towards the shoulder and the mouth of it up, on top of the motion the files give.
 	position = Vector3(_sway.x, _sway.y + jolt * 0.006, jolt * 0.035)
 	rotation.x = jolt * 0.05
-	var light := HAND_LIGHT.lerp(_stage.light.at(_player.global_position), 0.22)
+	var light := _stage.light_at(_player.global_position)
 	_lit_for -= delta
 	if _lit_for > 0.0:
-		light *= Color.WHITE + _lit * 0.33 # as bright on screen as in the original
+		for i in 3: # as bright on screen as in the original
+			light[i] *= pow(1.0 + _lit[i] * 0.33, 2.2)
 	view.set_light(light)
