@@ -5,6 +5,7 @@ extends SceneTree
 ## it, creeping into a trigger, keys during a scene, the weapon carried on.
 ## Part 1 is people: who is destroyed by a message, who cannot come closer, one
 ## cry for a load of shot, the unarmed, a script broken off, the glow of a hit,
+## the paint of the player's side, light on a gun that is held,
 ## a rocket after the dead, a mine at one's feet, armour that rings. Part 2 is
 ## what is drawn: sparks that go, blasts off screen, scorches on walls and on
 ## what moves or breaks, sun beams past what broke, models that reach out of
@@ -331,6 +332,25 @@ func _people() -> void:
 	await _load("MULTI/OF_SEC1")
 	player.most = 1e7
 	player.health = 1e7
+
+	print("paint and light")
+	var was := [stage.mechs, stage.mech]
+	stage.mechs = true
+	for one: String in ["enforcer", "ordog", "predator", "akuma"]:
+		stage.mech = one
+		var figure := stage.player_figure(player)
+		var paint := stage.make("MODELS/PLAYER/%s.ABC" % one.to_upper(), PackedStringArray(["SKINS/ENEMIES/%s_UCA.DTX" % one.to_upper()]))
+		_expect("in a scene the player's %s wears blue and red" % one, figure.body.material_override == paint.body.material_override)
+		var friend := _place({"class": "UCA_" + one.capitalize(), "Filename": "models\\player\\%s.abc" % one, "WeaponId": float(Arms.NONE)}, 7.0)
+		_expect("and so does a friend's", friend.view.body.material_override == paint.body.material_override)
+		var guns := figure.find_children("*", "Node3D", true, false).filter(func(n: Node) -> bool: return n is ModelView)
+		figure.set_light(Color(0.3, 0.4, 0.5))
+		_expect("the gun in its hand takes the light it stands in", guns.size() == 1 and guns[0].body.get_instance_shader_parameter("tint") == Color(0.3, 0.4, 0.5))
+		for thing: Node in [figure, paint, friend]:
+			thing.free()
+	stage.mechs = was[0]
+	stage.mech = was[1]
+	_expect("a lamp adds nothing where the baked light is full", "* lamp_share * room" in (load("res://engine/world/baked.gdshaderinc") as ShaderInclude).code)
 
 	print("destroyed by a message")
 	var told := _place({}, 5.0)

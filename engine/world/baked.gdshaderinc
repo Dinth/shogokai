@@ -144,7 +144,10 @@ void light() {
 		vec3 both = min(baked + lamp, vec3(1.0));
 		DIFFUSE_LIGHT += bare * max(pow(both, vec3(2.2)) - pow(baked, vec3(2.2)), 0.0) * max(baked_glow, shaded);
 	} else {
-		DIFFUSE_LIGHT += lit * LIGHT_COLOR / PI * lamp_share;
+		// Where the baked light is full already the lamp would light it a second
+		// time, and a white floor would lose its pattern.
+		float room = 1.0 - smoothstep(0.5, 1.0, max(baked.r, max(baked.g, baked.b)));
+		DIFFUSE_LIGHT += lit * LIGHT_COLOR / PI * lamp_share * room;
 		vec3 between = LIGHT + VIEW; // nothing at all with the lamp straight behind what is looked at
 		float glint = pow(max(dot(NORMAL, between / max(length(between), 0.0001)), 0.0), 24.0);
 		SPECULAR_LIGHT += sheen * glint * lit * LIGHT_COLOR / PI * 0.8 * max(baked.r, max(baked.g, baked.b));

@@ -13,6 +13,7 @@ var _mesh: ArrayMesh ## own copy, for models that change shape
 var _places: PackedVector3Array
 var _loops := false ## the motions belong to every model of the kind, so each view repeats its own
 var _speed := 1.0
+var _carried := [] ## models fixed to this one, which take its light; one that is gone may still stand here
 
 func setup(from: ModelLibrary.Kit, material: Material, scale_by: float) -> void:
 	kit = from
@@ -118,10 +119,16 @@ func attach(wanted: String, thing: Node3D) -> bool:
 	bones.add_child(hook)
 	hook.bone_idx = index
 	hook.add_child(thing)
+	if thing is ModelView:
+		_carried.append(thing)
 	return true
 
+## The light here, for the body and for what is fixed to it: a gun, a turret.
 func set_light(color: Color) -> void:
 	body.set_instance_shader_parameter("tint", color)
+	for thing: Variant in _carried:
+		if is_instance_valid(thing):
+			thing.set_light(color)
 
 func set_flash(amount: float) -> void:
 	body.set_instance_shader_parameter("flash", amount)

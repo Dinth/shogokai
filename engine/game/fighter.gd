@@ -189,7 +189,7 @@ func _dress(o: Dictionary) -> ModelView:
 		skins.append("SKINS/CHARACTERS/%s.DTX" % choice)
 		skins.append("SKINS/PLAYER/%s_A.DTX" % choice)
 		skins.append("SKINS/PLAYER/%s.DTX" % choice)
-	if side in GOOD and file in ["ORDOG", "AKUMA", "PREDATOR", "ENFORCER", "SANJURO", "KID"]:
+	if side in GOOD and file in ["SANJURO", "KID"]: # mechs wear the colours of their side
 		skins.insert(0, "SKINS/PLAYER/%s_A.DTX" % file)
 	for path in paths:
 		if path != "" and _stage.has_file(path):
@@ -249,8 +249,7 @@ func settle(stage: Stage) -> void:
 		_ground()
 
 func _light_up(color: Color) -> void:
-	for v: ModelView in _views():
-		v.set_light(color)
+	view.set_light(color)
 
 ## The body and what is fixed to it: a turret, a gun.
 func _views() -> Array:

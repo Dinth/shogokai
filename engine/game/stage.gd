@@ -312,7 +312,8 @@ func player_figure(whose: Player) -> ModelView:
 		name_of = mech.to_upper()
 	elif whose.body == Player.BODIES.foot7:
 		name_of = "KID"
-	var figure := make("MODELS/PLAYER/%s.ABC" % name_of, PackedStringArray(["SKINS/PLAYER/%s_A.DTX" % name_of, "SKINS/PLAYER/%s.DTX" % name_of]))
+	# A mech wears the blue and red of its side, all four of them, as filmed in the original.
+	var figure := make("MODELS/PLAYER/%s.ABC" % name_of, PackedStringArray(["SKINS/ENEMIES/%s_UCA.DTX" % name_of, "SKINS/PLAYER/%s_A.DTX" % name_of, "SKINS/PLAYER/%s.DTX" % name_of]))
 	if figure:
 		add_child(figure)
 		give_gun(figure, whose.arsenal.held if whose.arsenal.held >= 0 else 13)
