@@ -85,7 +85,7 @@ func follow(feet: Vector3, yaw: float, reach: float, ignore: Node3D, delta := 0.
 		if _look <= 0.0 or delta <= 0.0:
 			_look = 0.3
 			if _stage.sun_way != Vector3.ZERO:
-				_shaded = not _stage.can_see(feet + Vector3.UP * 0.5, feet + Vector3.UP * 0.5 + _stage.sun_way * 300.0)
+				_shaded = not _stage.in_sun(feet + Vector3.UP * 0.5)
 			_way_goal = _stage.shadow_way(hit.position, tall) if tall > 0.0 and _shaded else Vector3.ZERO
 		_way = _way_goal if delta <= 0.0 else _way.lerp(_way_goal, 1.0 - exp(-delta * 5.0))
 		if _shaded:

@@ -5,6 +5,8 @@ extends Node3D
 const FOOT_ORDER := [20, 13, 14, 18, 15, 16, 17, 19, 21] ## the original's number keys
 const MECH_ORDER := [10, 0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 12]
 
+const HAND_KEY := 0.55 ## how much of the light that shapes a body the weapon in view takes: it is pale, and close to the eye
+
 var held := -1
 var last := -1 ## the one held before, for the key that swaps back
 var owned := {} ## weapon number to rounds left
@@ -25,6 +27,10 @@ var _tips: Array = []
 var _skin: ShaderMaterial ## the material of the skin, which the weapon in view draws with a copy of
 var _lit := Color.BLACK ## the flash of a shot on the gun itself
 var _lit_for := 0.0
+var _key := Vector3.ZERO ## the light that shapes the weapon, see Stage.key_at: that of the place the player stands in
+var _key_goal := Vector3.ZERO
+var _key_tint := Color.WHITE
+var _key_look := 0.0 ## time to the next look for it
 var _idle := 0.0 ## when the hands next move by themselves
 var jolt := 0.0 ## how far a shot has thrown the weapon back, 1 at most
 var bloom := 0.0 ## how far firing has opened the aim point, 1 at most
@@ -245,6 +251,7 @@ func _eject(eye: Transform3D) -> void:
 		var size := shell.kit.file.high - shell.kit.file.low
 		shell.scale = Vector3.ONE * (1.4 if Arms.of(held).mech else 0.9) / size[size.max_axis_index()]
 		shell.set_light(_stage.light_at(_player.global_position))
+		shell.set_key(_key, _key_tint)
 		_stage.effects.casing(shell, eye * Vector3(0.12, -0.08, -0.35), eye.basis * Vector3(1.4, 1.6, -0.2) + _player.velocity, 9.8)
 
 func _process(delta: float) -> void:
@@ -265,3 +272,12 @@ func _process(delta: float) -> void:
 		for i in 3: # as bright on screen as in the original
 			light[i] *= pow(1.0 + _lit[i] * 0.33, 2.2)
 	view.set_light(light)
+	if Settings.values.get("formed", true):
+		_key_look -= delta
+		if _key_look <= 0.0:
+			_key_look = 0.25
+			var key := _stage.key_at(_player.global_position)
+			_key_goal = key[0] * HAND_KEY
+			_key_tint = key[1]
+		_key = _key.lerp(_key_goal, 1.0 - exp(-4.0 * delta))
+		view.set_key(_key, _key_tint)

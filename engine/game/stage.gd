@@ -19,6 +19,18 @@ const PROPERTIES := {"name": "Name", "weaponid": "WeaponId", "state": "State", "
 	"deathtriggertarget": "DeathTriggerTarget", "deathtriggermessage": "DeathTriggerMessage", "scale": "Scale", "solid": "Solid",
 	"movetofloor": "MoveToFloor", "candamage": "CanDamage", "maxnumdebris": "MaxNumDebris", "weapontype": "WeaponType", "ammo": "Ammo",
 	"spawnitem": "SpawnItem"}
+## The light that gives people and things their shape, with "Models shaped by light". ShogoKai's own numbers.
+const KEY_FROM := Vector3(0.42, 0.78, 0.46) ## where it stands when no lamp is near: above and a little to one side
+const KEY_DIM := 0.5 ## how strong it is there
+const KEY_FULL := 1.15 ## and close under a lamp
+const KEY_LAMPS := 2.5 ## what the lamps near must weigh together for most of that
+const KEY_CONE := 0.15 ## how far past the edge of its cone a lamp that shines one way still counts a little, in the cosine of the angle
+const KEY_SIDE := 0.5 ## how far it always leans to that one side, so that nothing is lit straight from above and alike all round
+const KEY_UP := 0.25 ## and how far upwards from where the lamps are
+const KEY_BESIDE_SUN := 0.5 ## how much a lamp counts in a level that has a sun
+const ROOM_COLOUR := 0.9 ## how far the light on a body is held to the colour of the room it stands in, see held()
+const ROOM_DARK := 0.04 ## a floor as dark as this has no colour to hold it to,
+const ROOM_LIT := 0.16 ## and one as bright as this holds it all the way
 const FORCE := 2.0 ## speed a blast gives at its middle: metres a second for each metre it reaches
 ## With "Critical hits": now and then a pull of the trigger that hits strikes far harder than the weapon does, and
 ## whoever fired gets some health back. The original had them, with its own line of text and its own sound; how
@@ -55,7 +67,10 @@ var mists: Array[Mist] = [] ## over pools and in pits, with "Distance haze and m
 var ripples: Ripples ## only where there is a liquid
 var sun_way := Vector3.ZERO ## towards the sun, where the level has one
 const LAMP_SQUARE := 6.0 ## metres along a square of ground in the list of lamps
-var _lamps := {} ## the level's lamps by the squares of ground they reach: [place, reach, strength]
+## The level's lamps by the squares of ground they reach: [place, reach, strength, light], and for a lamp that
+## shines one way also [which way, the cosine of half its cone]. The strength is how bright the lamp looks to
+## the eye, for the shadows; the light is its colour times how strong it is, for what it lends a body.
+var _lamps := {}
 var steps := {} ## steps heard on each kind of floor
 var counts := {"wired": 0, "people": 0, "props": 0, "charges": 0, "pickups": 0, "skipped": {}}
 ## Where the player has been, newest last. Hunters follow it round corners.
@@ -86,7 +101,9 @@ func setup(files: GameFiles, builder: LevelBuilder, world: WorldFile, sound_file
 			sun_way = one.basis.z
 		elif one is OmniLight3D or one is SpotLight3D:
 			var reach: float = one.get_param(Light3D.PARAM_RANGE)
-			var lamp := [one.position, reach, one.light_energy * one.light_color.get_luminance()]
+			var lamp := [one.position, reach, one.light_energy * one.light_color.get_luminance(), one.light_color * one.light_energy]
+			if one is SpotLight3D:
+				lamp.append_array([-one.basis.z.normalized(), cos(deg_to_rad(one.spot_angle))])
 			for x in range(floori((one.position.x - reach) / LAMP_SQUARE), floori((one.position.x + reach) / LAMP_SQUARE) + 1):
 				for z in range(floori((one.position.z - reach) / LAMP_SQUARE), floori((one.position.z + reach) / LAMP_SQUARE) + 1):
 					_lamps.get_or_add(Vector2i(x, z), []).append(lamp)
@@ -251,7 +268,7 @@ func put(o: Dictionary, at: Vector3, turned := Basis.IDENTITY) -> Node3D:
 	if thing.has_method("settle"):
 		thing.settle(self)
 	else:
-		thing.view.set_light(light_at(thing.global_position))
+		light_up(thing.view, thing.global_position)
 	if thing is Prop:
 		thing.ground()
 	return thing
@@ -346,9 +363,94 @@ func surface(hit: Dictionary) -> int:
 			return floors[hit.face_index]
 	return 10
 
-## The light on a thing standing somewhere, see BodyLight.
+## The light on a thing standing somewhere, see BodyLight: the original's own
+## rule. It adds up the lamps in reach and does not mind walls, so among lamps of
+## many colours, or beside a room with other lamps, a body is lit white in a room
+## whose walls are red. With "Models shaped by light" the light is held to the
+## colour of the room, see held().
 func light_at(place: Vector3) -> Color:
-	return body_light.at(place)
+	var here := body_light.at(place)
+	if not Settings.values.get("formed", true):
+		return here
+	return held(here, light.at(place, Settings.values.get("grounded", true)))
+
+## A body's light "here", held to the colour of the baked light on the floor it
+## stands on: the lamps threw that with the walls in their way, so it is the
+## colour the room really has. Of each colour the body's light keeps no more,
+## beside its strongest, than the floor's light has of it: white light in a red
+## room turns red, and a light that agrees with the room, or a coloured lamp over
+## a white floor, stays as it is. How bright the light is does not change.
+static func held(here: Color, floor_light: Color) -> Color:
+	var top := maxf(floor_light.r, maxf(floor_light.g, floor_light.b))
+	if top <= ROOM_DARK:
+		return here
+	var most := maxf(here.r, maxf(here.g, here.b))
+	var by := ROOM_COLOUR * smoothstep(ROOM_DARK, ROOM_LIT, top)
+	return Color(minf(here.r, most * lerpf(1.0, floor_light.r / top, by)), minf(here.g, most * lerpf(1.0, floor_light.g / top, by)),
+			minf(here.b, most * lerpf(1.0, floor_light.b / top, by)))
+
+## The colour of a light without how bright it is. White for none at all.
+static func hue(of: Color) -> Color:
+	var top := maxf(of.r, maxf(of.g, of.b))
+	return Color(of.r / top, of.g / top, of.b / top) if top > 0.001 else Color.WHITE
+
+## The light that gives a body somewhere its shape, the key: [the way towards it,
+## as long as the light is strong, its colour]. It stands where the lamps of the
+## level are that shine on the place, the strong and the near ones first, as the
+## shadow on the ground reaches away from them, and above the place between two
+## alike, and it has their colour: a blue lamp counts as much as a white one, and
+## lights blue. With none in sight it has the colour of the light round the place,
+## see light_at, and comes from above and one side.
+## Under a sun the sun itself is the key, see model.gdshader, and this one is only
+## the lamps near, or the open sky above for whoever stands in the shade.
+func key_at(place: Vector3) -> Array:
+	var near := [] # [weight, lamp, light]
+	for lamp: Array in _lamps.get(Vector2i(floori(place.x / LAMP_SQUARE), floori(place.z / LAMP_SQUARE)), []):
+		var far: float = lamp[0].distance_to(place)
+		if far >= lamp[1]:
+			continue
+		var shine: Color = lamp[3] if lamp.size() > 3 else Color.WHITE * lamp[2]
+		var weight: float = maxf(shine.r, maxf(shine.g, shine.b)) * (1.0 - far / lamp[1]) * (1.0 - far / lamp[1])
+		if lamp.size() > 5: # nothing beside or behind a lamp that shines one way
+			var within: float = lamp[4].dot(lamp[0].direction_to(place))
+			weight *= smoothstep(lamp[5] - KEY_CONE, lamp[5], within)
+		if weight > 0.05:
+			near.append([weight, lamp, shine])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var sum := Vector3.ZERO
+	var color := Color.BLACK
+	var weights := 0.0
+	for one: Array in near.slice(0, 4):
+		var from: Vector3 = one[1][0]
+		# Lamps sit in their fittings: the last half metre to them is not looked at.
+		if not can_see(place, from.move_toward(place, minf(0.5, from.distance_to(place) * 0.5))):
+			continue
+		sum += place.direction_to(from) * one[0]
+		var shade: Color = one[2] / maxf(maxf(one[2].r, one[2].g), maxf(one[2].b, 0.001))
+		color += shade * one[0]
+		weights += one[0]
+	var sure := 1.0 - exp(-weights / KEY_LAMPS)
+	var about := hue(light_at(place)) # the colour of the light round the place
+	var way := KEY_FROM.normalized()
+	var strength := lerpf(KEY_DIM, KEY_FULL, sure)
+	if sun_way != Vector3.ZERO:
+		way = (Vector3.UP + sun_way * 0.6).normalized()
+		strength = (0.0 if in_sun(place) else KEY_DIM) + KEY_FULL * KEY_BESIDE_SUN * sure
+	if weights > 0.0:
+		# Where lamps all round cancel one another, what is left of their ways points up.
+		var from_lamps := (sum / weights + Vector3.UP * KEY_UP).normalized()
+		way = (way * (1.0 - sure) + (from_lamps + Vector3(KEY_FROM.x, 0.0, KEY_FROM.z).normalized() * KEY_SIDE).normalized() * sure).normalized()
+		color = about.lerp(color / maxf(maxf(color.r, color.g), maxf(color.b, 0.001)), sure) # the room's only as far as it is the light from above
+	color = Color(color.r, color.g, color.b) if weights > 0.0 else about
+	way.y = maxf(way.y, 0.2) # a lamp on the floor lights nobody from below
+	return [way.normalized() * strength, color]
+
+## Lights a model that stands somewhere and stays there: the room's light, and the key.
+func light_up(view: ModelView, place: Vector3) -> void:
+	view.set_light(light_at(place))
+	if Settings.values.get("formed", true):
+		var key := key_at(place)
+		view.set_key(key[0], key[1])
 
 ## Prepares sounds and pictures of a fight before it starts.
 func ready_effects(at: Vector3) -> void:
@@ -371,6 +473,17 @@ func ray(from: Vector3, to: Vector3, ignore: Node3D = null, mask := WORLD | PEOP
 
 func can_see(from: Vector3, to: Vector3) -> bool:
 	return ray(from, to, null, WORLD).is_empty()
+
+## True where the level's sun shines on a place: nothing stands between the two
+## but the sky, which is a wall of the level like any other.
+func in_sun(place: Vector3) -> bool:
+	if sun_way == Vector3.ZERO:
+		return false
+	var hit := ray(place, place + sun_way * 300.0, null, WORLD)
+	if hit.is_empty():
+		return true
+	var skies: PackedByteArray = hit.collider.get_meta(&"skies", PackedByteArray())
+	return hit.face_index >= 0 and hit.face_index < skies.size() and skies[hit.face_index] != 0
 
 ## Which way the shadow of something falls that stands at "feet" and is "tall"
 ## metres high, and how long it is: away from the lamps of the level that shine

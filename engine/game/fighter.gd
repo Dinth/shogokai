@@ -9,7 +9,8 @@ const UNIT := LevelBuilder.UNIT
 const BAD := ["CMC", "CRONIAN", "FALLEN", "UCA_BAD", "STRAGGLER", "ROGUE", "SHOGO", "Gabriel", "Baku", "Samantha"]
 const GOOD := ["UCA"]
 ## Strength when the level file leaves it to the game. A trooper falls to the
-## fourth or fifth pistol hit, as in the original; the rest is scaled from that.
+## fourth or fifth pistol hit on Normal, as in the original; the rest is scaled
+## from that. What the other difficulties make of it is Settings.TOUGH.
 const STRENGTH := {"Trooper": 80.0, "Officer": 90.0, "ShockTrooper": 130.0, "EliteTrooper": 110.0, "EliteShockTrooper": 170.0,
 	"Civilian1": 40.0, "Civilian2": 40.0, "LittleKid": 30.0, "Andra5": 450.0, "Andra10": 600.0, "Tenma": 700.0, "Akuma": 700.0,
 	"Ordog": 800.0, "Enforcer": 800.0, "Predator": 900.0, "Raksha": 900.0, "Assassin": 700.0, "AVC": 700.0, "UhlanA3": 900.0,
@@ -109,6 +110,11 @@ var _part := "" ## where the shot now being dealt with landed
 var _thrown := Vector3.ZERO ## speed a blast gave, on top of its own
 var _tint := Color.WHITE ## the room's light on it now, and what it is on the way to
 var _tint_goal := Color.WHITE
+var _key := Vector3.ZERO ## the light that shapes the body, see Stage.key_at: the way towards it, as long as it is strong
+var _key_goal := Vector3.ZERO
+var _key_tint := Color.WHITE
+var _key_tint_goal := Color.WHITE
+var _key_look := 0.0 ## time to the next look for it
 var _marks: Array = [] ## hits that still show: [place, way, width, age], in its own space
 var _shadow: GroundShadow
 var _smokes := 0.0 ## seconds to the next puff of smoke from a machine that is badly hit
@@ -239,6 +245,11 @@ func settle(stage: Stage) -> void:
 	_tint = stage.light_at(global_position)
 	_tint_goal = _tint
 	_light_up(_tint)
+	if Settings.values.get("formed", true):
+		_find_key(stage)
+		_key = _key_goal
+		_key_tint = _key_tint_goal
+		_shape()
 	var wound := Color(0.025, 0.022, 0.02, 1.0) if machine else Color(0.5, 0.02, 0.02, 0.0) # scorched and glowing, or bloody
 	for v: ModelView in _views():
 		v.body.set_instance_shader_parameter("wound", wound)
@@ -250,6 +261,15 @@ func settle(stage: Stage) -> void:
 
 func _light_up(color: Color) -> void:
 	view.set_light(color)
+
+## Looks where the light is that shapes the body, from the chest.
+func _find_key(stage: Stage) -> void:
+	var key := stage.key_at(global_position + Vector3.UP * half.y * 0.3)
+	_key_goal = key[0]
+	_key_tint_goal = key[1]
+
+func _shape() -> void:
+	view.set_key(_key, _key_tint)
 
 ## The body and what is fixed to it: a turret, a gun.
 func _views() -> Array:
@@ -535,13 +555,20 @@ func crushed(by: Node3D) -> void:
 	if Settings.values.get("impacts", true):
 		for way: Vector3 in [Vector3.DOWN, global_basis.x + Vector3.DOWN, -global_basis.x + Vector3.DOWN]:
 			_stage.effects.spatter(global_position + Vector3.UP * 0.3, way)
-	hurt((health + armour) * 2.0 + 1.0, global_position, by)
+	hurt(((health + armour) * 2.0 + 1.0) * _tough(by), global_position, by)
+
+## How many times its strength this one has against whoever hits it, by how hard the game was chosen to be: the
+## player's enemies take that much more of anybody's fire, or less on Easy. Health and armour stay the numbers
+## the level gives, so the choice counts at once, and what a script or a hazard does stays what the level says.
+func _tough(by: Node3D) -> float:
+	return Settings.tough() if side in BAD and (by is Player or by is Fighter) else 1.0
 
 func hurt(amount: float, at: Vector3, by: Node3D) -> void:
 	if mood == Mood.DEAD:
 		return
 	if _towers(by):
 		amount /= SMALL_COUNTS
+	amount /= _tough(by)
 	if Settings.values.get("impacts", true):
 		create_tween().tween_method(_flash, 0.35, 0.0, 0.14)
 	var soaked := minf(armour, amount * 0.5)
@@ -694,7 +721,7 @@ func _physics_process(delta: float) -> void:
 			if _think <= 0.0:
 				_think = randf_range(0.2, 0.35)
 				_look_around()
-			if mood == Mood.IDLE and (_floats or is_on_floor()) and _thrown == Vector3.ZERO and _tint == _tint_goal:
+			if mood == Mood.IDLE and (_floats or is_on_floor()) and _thrown == Vector3.ZERO and _tint == _tint_goal and _key == _key_goal and _key_tint == _key_tint_goal:
 				return
 		Mood.FIGHT:
 			wish = _fight(delta)
@@ -731,6 +758,16 @@ func _physics_process(delta: float) -> void:
 		var next := _tint.lerp(_tint_goal, 1.0 - exp(-7.0 * delta))
 		_tint = next if absf(next.r - _tint_goal.r) + absf(next.g - _tint_goal.g) + absf(next.b - _tint_goal.b) > 0.004 else _tint_goal
 		_light_up(_tint)
+	if (wish != Vector3.ZERO or flying) and Settings.values.get("formed", true):
+		_key_look -= delta
+		if _key_look <= 0.0: # a few times a second, and not all at once: it asks what stands between it and the lamps
+			_key_look = 0.2 + 0.01 * (get_instance_id() % 10)
+			_find_key(_stage)
+	if _key != _key_goal or _key_tint != _key_tint_goal: # it swings round slowly, as one walks past a lamp
+		var part := 1.0 - exp(-4.0 * delta)
+		_key = _key.lerp(_key_goal, part) if _key.distance_to(_key_goal) > 0.01 else _key_goal
+		_key_tint = _key_tint.lerp(_key_tint_goal, part) if absf(_key_tint.r - _key_tint_goal.r) + absf(_key_tint.g - _key_tint_goal.g) + absf(_key_tint.b - _key_tint_goal.b) > 0.01 else _key_tint_goal
+		_shape()
 	_ground(delta)
 
 func _face(at: Vector3) -> void:

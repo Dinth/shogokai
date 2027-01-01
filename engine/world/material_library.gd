@@ -348,6 +348,7 @@ func model_material(path: String) -> Material:
 	if _chrome:
 		m.set_shader_parameter("chrome", _chrome)
 	m.set_shader_parameter("veil", Vector4(veil.r, veil.g, veil.b, veil.a))
+	m.set_shader_parameter("formed", Settings.values.get("formed", true)) # "Models shaped by light", see Stage.key_at
 	if outdoor.is_empty():
 		m.set_shader_parameter("baked_glow", BAKED)
 	else: # no cloud darkens a body: the light in BodyLight is all it has

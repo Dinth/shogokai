@@ -71,7 +71,7 @@ func setup(o: Dictionary, stage: Stage) -> bool:
 func settle(stage: Stage) -> void:
 	_stage = stage
 	_rest = stage.floor_below(global_position) + Vector3.UP * 19.0 * LevelBuilder.UNIT
-	view.set_light(stage.light_at(global_position))
+	stage.light_up(view, global_position)
 	global_position = _rest
 	if dropped:
 		# A blast can throw it. What the level put there keeps its place: a key
@@ -106,7 +106,7 @@ func push(way: Vector3, speed: float) -> void:
 	flight.tween_callback(func() -> void:
 		_flying = false
 		_rest = to
-		view.set_light(_stage.light_at(to)))
+		_stage.light_up(view, to))
 
 func _process(delta: float) -> void:
 	_clock += delta

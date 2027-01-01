@@ -94,6 +94,7 @@ func _run() -> void:
 	for id in Settings.GAMEPLAY:
 		if id == "difficulty":
 			_expect("difficulty starts at Normal, where a hit lands as it is", Settings.FIRST.get(id) == Settings.NORMAL and Settings.hits() == 1.0 and Settings.HITS.size() == Settings.DIFFICULTY.size())
+			_expect("and an enemy is as strong as its level says", Settings.tough() == 1.0 and Settings.TOUGH.size() == Settings.DIFFICULTY.size())
 		else:
 			_expect("%s is a switch that starts on" % id, Settings.FIRST.get(id) == true)
 	match part:
@@ -1013,7 +1014,49 @@ func _among_mechs() -> void:
 		_expect("on %s its shell takes %.0f from the mech" % [Settings.DIFFICULTY[step], due], is_equal_approx(lost, due), "%.1f" % lost)
 	_expect("which is half a mech's own on Normal, less on Easy and more above", Fighter.SMALL_COUNTS == 0.5 and Settings.HITS[0] < 1.0 and Settings.HITS[2] > 1.0 and Settings.HITS[3] > Settings.HITS[2])
 	Settings.values.difficulty = 7
-	_expect("a number from a damaged settings file counts as the hardest there is", Settings.hits() == Settings.HITS[3])
+	_expect("a number from a damaged settings file counts as the hardest there is", Settings.hits() == Settings.HITS[3] and Settings.tough() == Settings.TOUGH[3])
+	Settings.values.difficulty = Settings.NORMAL
+
+	# What an enemy takes, by how hard the game was chosen to be: the pistol's 18 in the chest of a trooper
+	# with 80, counted as it was in the original.
+	var shots := []
+	for step: int in [0, Settings.NORMAL, 2, 3]:
+		Settings.values.difficulty = step
+		var shot_at := _place({}, 6.0, 3.0)
+		shot_at.set_physics_process(false)
+		var count := 0
+		while not _dead(shot_at) and count < 30:
+			shot_at.struck(Arms.of(13).damage, _at(shot_at, 0.6), player)
+			count += 1
+		shots.append(count)
+		shot_at.queue_free()
+		await _wait(0.1)
+	_expect("a trooper falls to 2 pistol shots in the chest on Easy, 5 on Normal, 8 on Hard and 11 on Madness", shots == [2, 5, 8, 11], str(shots))
+	_expect("which is less than Normal's strength on Easy and more above", Settings.TOUGH[0] < 1.0 and Settings.TOUGH[2] > 1.0 and Settings.TOUGH[3] > Settings.TOUGH[2])
+	var enemy := _place({}, 6.0, 3.0) # the hardest step is still chosen
+	enemy.set_physics_process(false)
+	var friend := _place({"class": "UCA_Trooper"}, 6.0, -3.0)
+	friend.set_physics_process(false)
+	enemy.hurt(24.0, enemy.global_position, player)
+	_expect("on Madness a hit of the player's takes 2.4 times less from an enemy", is_equal_approx(enemy.full - enemy.health, 10.0), "%.1f" % (enemy.full - enemy.health))
+	enemy.health = enemy.full
+	enemy.hurt(24.0, enemy.global_position, friend)
+	_expect("and so does a hit of anybody else's", is_equal_approx(enemy.full - enemy.health, 10.0), "%.1f" % (enemy.full - enemy.health))
+	enemy.health = enemy.full
+	enemy.hurt(24.0, enemy.global_position, null)
+	_expect("what a script or a hazard does stays what the level says", is_equal_approx(enemy.full - enemy.health, 24.0), "%.1f" % (enemy.full - enemy.health))
+	friend.hurt(24.0, friend.global_position, player)
+	_expect("and one of the player's own side takes a hit as it is", is_equal_approx(friend.full - friend.health, 24.0), "%.1f" % (friend.full - friend.health))
+	tank.hurt(60.0, tank.global_position, player)
+	_expect("a small tank takes twice a pulse round's 60, and 2.4 times less of that", is_equal_approx(tank.full - tank.health, 50.0), "%.1f" % (tank.full - tank.health))
+	tank.health = tank.full
+	var trodden := _cast("ctroop1", 6.0, 6.0)
+	trodden.crushed(player)
+	_expect("whoever a mech treads down still dies of it", _dead(trodden))
+	for one: Variant in [enemy, friend, trodden]:
+		if is_instance_valid(one):
+			one.queue_free()
+	await _wait(0.2)
 	Settings.values.difficulty = Settings.NORMAL
 
 	# What it takes.

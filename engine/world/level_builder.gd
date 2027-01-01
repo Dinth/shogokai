@@ -219,6 +219,7 @@ func _add_model(m: WorldFile.Model, object: Dictionary) -> void:
 	var windows := PackedVector3Array() # where the sky is seen
 	var solid := PackedVector3Array()
 	var floors := PackedByteArray()
+	var skies := PackedByteArray() # which of the solid faces are sky: the sun shines through those
 	# Walls that only stop the player, and zones of wind, water, current or danger.
 	# Water that shows has a surface of its own, see _add_surface.
 	var unseen: bool = not object.get("Visible", true)
@@ -230,6 +231,7 @@ func _add_model(m: WorldFile.Model, object: Dictionary) -> void:
 		if s.flags & WorldFile.SURFACE_SOLID:
 			for j in range(2, outline.size()):
 				floors.append(materials.floor_kind(m.textures[s.texture]))
+				skies.append(1 if s.flags & WorldFile.SURFACE_SKY else 0)
 				for k in [0, j - 1, j]:
 					solid.append(to_godot(m.points[outline[k]]))
 		if s.flags & WorldFile.SURFACE_SKY and not s.flags & WorldFile.SURFACE_INVISIBLE and not unseen:
@@ -347,6 +349,7 @@ func _add_model(m: WorldFile.Model, object: Dictionary) -> void:
 		collider.shape = shape
 		body.add_child(collider)
 		body.set_meta(&"floors", floors)
+		body.set_meta(&"skies", skies)
 
 ## The top of a liquid, with the picture, colours and size its object asks for.
 func _add_surface(m: WorldFile.Model, object: Dictionary, tools: Dictionary) -> void:

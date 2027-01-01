@@ -11,6 +11,18 @@ var builder: LevelBuilder
 var world: WorldFile
 var failed := 0
 
+## A level in which people and things stand in the same light everywhere, in one colour.
+class OneLight extends BodyLight:
+	var shade := Color.WHITE
+	func at(_place: Vector3) -> Color:
+		return shade
+
+## And one whose floors are all lit alike.
+class OneFloor extends FloorLight:
+	var shade := Color.WHITE
+	func at(_place: Vector3, _smooth := false) -> Color:
+		return shade
+
 func _init() -> void:
 	Player.register_actions()
 	Settings.place = "user://test_settings.cfg"
@@ -223,8 +235,14 @@ func _grounded(sunny: bool) -> void:
 	_expect("switched on, somebody has a shadow", one._shadow != null and one._shadow._mark is Decal == sunny)
 	var feet := one.global_position + Vector3.DOWN * one.half.y
 	if sunny:
-		var lit := stage.can_see(feet + Vector3.UP * 0.5, feet + Vector3.UP * 0.5 + stage.sun_way * 300.0)
+		var lit := stage.in_sun(feet + Vector3.UP * 0.5)
+		_expect("the sun shines through the sky, which is a wall of the level", stage.in_sun(player.global_position) or lit or not stage.can_see(feet, feet + Vector3.UP * 300.0), "on the player: %s" % stage.in_sun(player.global_position))
 		_expect("under the sun the sun's own shadow does, in the shade this one", one._shadow.shows() != lit, "in the sun: %s" % lit)
+		# Models shaped by light: under a sun the sun does it, and the light of their own is for the shade.
+		var chest := one.global_position + Vector3.UP * one.half.y * 0.3
+		var kept_lamps: Dictionary = stage._lamps
+		stage._lamps = {}
+		_expect("in the sun the sun alone shapes a body, in the shade a light from the open sky", is_zero_approx(stage.key_at(chest)[0].length()) == stage.in_sun(chest), "in the sun: %s, %.2f" % [stage.in_sun(chest), stage.key_at(chest)[0].length()])
 		var roof := StaticBody3D.new()
 		var shape := CollisionShape3D.new()
 		shape.shape = BoxShape3D.new()
@@ -235,6 +253,9 @@ func _grounded(sunny: bool) -> void:
 		await _wait(0.1)
 		one._ground(1.0)
 		_expect("under a roof it shows", one._shadow.shows())
+		var shaded: Array = stage.key_at(chest)
+		_expect("under a roof that light is there, dim, from above and the sun's side", not stage.in_sun(chest) and is_equal_approx(shaded[0].length(), Stage.KEY_DIM) and shaded[0].normalized().dot(Vector3.UP) > 0.8 and shaded[0].dot(stage.sun_way) > 0.0, "%.2f" % shaded[0].length())
+		stage._lamps = kept_lamps
 		roof.free()
 		await _wait(0.1)
 		one._ground(1.0)
@@ -719,6 +740,126 @@ func _light_and_air() -> void:
 	stage._lamps = kept
 	_expect("the level's own lamps are known by where they reach", kept.size() > 10)
 	foe.free()
+
+	print("models shaped by light")
+	var chest := ground + Vector3.UP * 1.2
+	var lamp_at := chest - ahead * 2.0 + Vector3.UP * 1.4
+	stage._lamps = {}
+	var bare: Array = stage.key_at(chest)
+	_expect("with no lamp near, the light that shapes a body comes dimly from above and one side", bare[0].normalized().is_equal_approx(Stage.KEY_FROM.normalized()) and is_equal_approx(bare[0].length(), Stage.KEY_DIM) and bare[1] == Stage.hue(stage.light_at(chest)), "%.2f" % bare[0].length())
+	# The light on a body is held to the colour of the room, and the light that shapes it has a colour:
+	# the lamps', and where none is in sight that of the light of the place.
+	var red := Color(0.9, 0.1, 0.1)
+	var grey := Color(0.6, 0.6, 0.6)
+	_expect("a light has a colour, whatever its strength", Stage.hue(red).is_equal_approx(Color(1.0, 0.1 / 0.9, 0.1 / 0.9)) and Stage.hue(Color(0.3, 0.3, 0.3)) == Color.WHITE and Stage.hue(Color.BLACK) == Color.WHITE, str(Stage.hue(red)))
+	_expect("white light in a room with red walls turns red, and is as bright", Stage.held(Color.WHITE, red).r == 1.0 and Stage.held(Color.WHITE, red).g < 0.25 and Stage.held(grey, red).r == grey.r, str(Stage.held(Color.WHITE, red)))
+	_expect("light that agrees with the room stays as it is, and a coloured lamp's over a white floor", Stage.held(Color(0.2, 0.2, 1.0), Color(0.1, 0.1, 0.5)).is_equal_approx(Color(0.2, 0.2, 1.0)) and Stage.held(Color(0.2, 0.2, 1.0), grey).is_equal_approx(Color(0.2, 0.2, 1.0)),
+			str(Stage.held(Color(0.2, 0.2, 1.0), Color(0.1, 0.1, 0.5))))
+	_expect("a dark floor has no colour to hold it to", Stage.held(Color.WHITE, Color(0.03, 0.0, 0.0)) == Color.WHITE and Stage.held(Color.WHITE, Color(0.08, 0.0, 0.0)).g > 0.5, str(Stage.held(Color.WHITE, Color(0.08, 0.0, 0.0))))
+	var own_light: BodyLight = stage.body_light
+	var own_floor: FloorLight = stage.light
+	var one_light := OneLight.new(world)
+	var one_floor := OneFloor.new(world, {})
+	stage.body_light = one_light
+	stage.light = one_floor
+	one_light.shade = grey
+	one_floor.shade = grey
+	var white_key: Array = stage.key_at(chest)
+	one_floor.shade = red
+	var in_red := stage.light_at(ground)
+	_expect("where the lamps add up to white and the walls are red, somebody is lit red", is_equal_approx(in_red.r, grey.r) and in_red.g < in_red.r / 3.0, str(in_red))
+	_expect("the light that shapes a body has the colour of the place where no lamp is", stage.key_at(chest)[1].is_equal_approx(Stage.hue(in_red)) and white_key[1] == Color.WHITE and stage.key_at(chest)[0].is_equal_approx(white_key[0]), str(stage.key_at(chest)[1]))
+	var reddened := _place(4.0)
+	var worn: Variant = reddened.view.body.get_instance_shader_parameter("tint")
+	var worn_key: Variant = reddened.view.body.get_instance_shader_parameter("key_tint")
+	_expect("somebody who is put there has it, and is shaped by red light", worn is Color and worn.r > worn.g * 3.0 and worn_key is Color and worn_key.r > worn_key.g * 3.0, "%s, %s" % [worn, worn_key])
+	reddened.free()
+	await _wait(0.5)
+	var in_hand: Variant = player.arsenal.view.body.get_instance_shader_parameter("tint") if player.arsenal.view else null
+	var hand_key: Variant = player.arsenal.view.body.get_instance_shader_parameter("key_tint") if player.arsenal.view else null
+	_expect("and so has the weapon in view", in_hand is Color and in_hand.r > in_hand.g * 3.0 and hand_key is Color and hand_key.r > hand_key.g * 3.0, "%s, %s" % [in_hand, hand_key])
+	Settings.values.formed = false
+	_expect("with the switch off it is the original's light, whatever the walls", stage.light_at(ground) == grey, str(stage.light_at(ground)))
+	Settings.values.formed = true
+	one_floor.shade = grey # white from here on, so that what follows shows the colour of the lamps alone
+	await _wait(0.5)
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color(1.0, 0.2, 0.2) * 5.0]]}
+	var keyed: Array = stage.key_at(chest)
+	var to_lamp := chest.direction_to(lamp_at)
+	_expect("near a lamp it stands where the lamp is, and is stronger", keyed[0].normalized().dot(to_lamp) > 0.85 and keyed[0].normalized().dot(to_lamp) > bare[0].normalized().dot(to_lamp) and keyed[0].length() > Stage.KEY_DIM + 0.2 and keyed[0].length() <= Stage.KEY_FULL,
+			"%.2f towards the lamp, %.2f strong" % [keyed[0].normalized().dot(to_lamp), keyed[0].length()])
+	_expect("leaning to one side all the same", keyed[0].normalized().dot(to_lamp) < 0.999)
+	_expect("and has the lamp's colour, as far as it is the lamp's light", keyed[1].r == 1.0 and keyed[1].g < 0.7 and keyed[1].g > 0.2 and is_equal_approx(keyed[1].g, keyed[1].b), str(keyed[1]))
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color(1.0, 0.2, 0.2) * 50.0]]}
+	var strong: Color = stage.key_at(chest)[1]
+	_expect("all of it close under a strong one", strong.r == 1.0 and absf(strong.g - 0.2) < 0.01 and absf(strong.b - 0.2) < 0.01, str(strong))
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color.WHITE * 5.0]]}
+	var white: Array = stage.key_at(chest)
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color.BLUE * 5.0]]}
+	var blue: Array = stage.key_at(chest)
+	_expect("a blue lamp counts as much as a white one, and lights blue", blue[0].is_equal_approx(white[0]) and blue[1].b == 1.0 and blue[1].r < white[1].r - 0.3, "%s, white %s" % [blue, white])
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color.WHITE * 5.0, lamp_at.direction_to(chest), cos(deg_to_rad(30.0))]]}
+	_expect("a lamp that shines one way counts where it shines", stage.key_at(chest)[0].is_equal_approx(white[0]), str(stage.key_at(chest)[0]))
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color.WHITE * 5.0, -lamp_at.direction_to(chest), cos(deg_to_rad(30.0))]]}
+	_expect("and not behind it", stage.key_at(chest)[0].is_equal_approx(bare[0]), str(stage.key_at(chest)[0]))
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color.WHITE * 5.0], [chest + ahead * 2.0 + Vector3.UP * 1.4, 8.0, 5.0, Color.WHITE * 5.0]]}
+	var between: Array = stage.key_at(chest)
+	var lean := Vector3(Stage.KEY_FROM.x, 0.0, Stage.KEY_FROM.z).normalized()
+	_expect("between two lamps alike it comes from above, leaning to its one side and to neither lamp", between[0].normalized().y > 0.8 and Vector3(between[0].x, 0.0, between[0].z).normalized().dot(lean) > 0.99, str(between[0].normalized()))
+	stage._lamps = {cell: [[chest - ahead * 2.0 + Vector3.DOWN * 1.0, 8.0, 5.0, Color.WHITE * 5.0]]}
+	_expect("a lamp on the floor lights nobody from below", stage.key_at(chest)[0].normalized().y >= 0.19, "%.2f" % stage.key_at(chest)[0].normalized().y)
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color.WHITE * 5.0]]}
+	var screen := StaticBody3D.new()
+	var board := CollisionShape3D.new()
+	board.shape = SphereShape3D.new()
+	board.shape.radius = 0.4
+	screen.add_child(board)
+	root.add_child(screen)
+	screen.global_position = chest.lerp(lamp_at, 0.5)
+	await _wait(0.1)
+	var hidden: Array = stage.key_at(chest)
+	_expect("a lamp that cannot be seen from there does not count", hidden[0].is_equal_approx(bare[0]), "%.2f" % hidden[0].length())
+	screen.free()
+	await _wait(0.1)
+	stage._lamps = {cell: [[lamp_at, 8.0, 5.0, Color(1.0, 0.2, 0.2) * 5.0]]}
+	var shaped := _place(4.0)
+	var told: Variant = shaped.view.body.get_instance_shader_parameter("key")
+	var told_tint: Variant = shaped.view.body.get_instance_shader_parameter("key_tint")
+	_expect("somebody who is put there has that light from the start", shaped._key == shaped._key_goal and shaped._key.length() > Stage.KEY_DIM and told is Vector4 and is_equal_approx(told.w, shaped._key.length())
+			and Vector3(told.x, told.y, told.z).is_equal_approx(shaped._key.normalized()) and told_tint is Color and told_tint.r > told_tint.g, str(told))
+	_expect("and so has what is fixed to the body", shaped._views().size() > 1 and shaped._views().all(func(v: ModelView) -> bool: return v.body.get_instance_shader_parameter("key") == told), "%d parts" % shaped._views().size())
+	_expect("the shaders are told of the switch", (shaped.view.body.material_override as ShaderMaterial).get_shader_parameter("formed") == true)
+	stage._lamps = {}
+	shaped.push(ahead.cross(Vector3.UP), 3.0)
+	await _wait(0.5)
+	_expect("it swings round softly as somebody moves", shaped._key_goal.is_equal_approx(bare[0]) and shaped._key != shaped._key_goal and shaped._key.length() < keyed[0].length(), "%s on the way to %s" % [shaped._key, shaped._key_goal])
+	await _wait(3.0)
+	_expect("and arrives", shaped._key == shaped._key_goal and shaped._key_tint == Color.WHITE, "%s, %s" % [shaped._key, shaped._key_tint])
+	var crate: Prop = _props()[0] if not _props().is_empty() else null
+	if crate:
+		stage.light_up(crate.view, crate.global_position)
+		_expect("things have it too", crate.view.body.get_instance_shader_parameter("key") is Vector4)
+	var aid := Pickup.new()
+	aid.setup({"class": "FirstAid_25"}, stage)
+	stage.add_child(aid)
+	aid.global_position = ground
+	aid.settle(stage)
+	_expect("and what lies to be picked up", aid.view.body.get_instance_shader_parameter("key") is Vector4)
+	aid.free()
+	await _wait(0.5)
+	var held: Variant = player.arsenal.view.body.get_instance_shader_parameter("key") if player.arsenal.view else null
+	_expect("the weapon in view takes a part of it", held is Vector4 and held.w > 0.0 and held.w <= Stage.KEY_FULL * Arsenal.HAND_KEY + 0.001, str(held))
+	Settings.values.formed = false
+	var flat := _place(4.0)
+	_expect("with the switch off nobody has such a light", flat._key == Vector3.ZERO and flat.view.body.get_instance_shader_parameter("key") == null, str(flat.view.body.get_instance_shader_parameter("key")))
+	var plain_skin: ShaderMaterial = builder.materials.model_material("a skin nobody wears, made with the switch off")
+	_expect("and the shaders are told", plain_skin.get_shader_parameter("formed") == false)
+	Settings.values.formed = true
+	flat.free()
+	shaped.free()
+	stage._lamps = kept
+	stage.body_light = own_light
+	stage.light = own_floor
 
 	print("light shafts and smoke")
 	effects._glow(player.camera.global_position + ahead, Color.WHITE, 5.0, 8.0, 0.0, 0.2, 0.05)

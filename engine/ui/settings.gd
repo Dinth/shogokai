@@ -12,10 +12,14 @@ const TAA := 3
 const GLOW_FROM := 0.35
 const GLOW_STRENGTH := 1.0
 const LARGER := 7 ## the picture is drawn half as large again and brought down to the screen
-## How hard the game is. The original asked before a new game, in these four steps; what each does here is
-## ShogoKai's own: how much of an enemy's hit lands on the player.
+## How hard the game is. The original asked before a new game, in these four steps. What each does was measured
+## there by playing it, against the troopers of 26_TRAM: a bullet of theirs took about 15, 22, 30 and 43 from
+## the player's health and armour, and one of them fell to 2, 4 or 5, 6 to 8 and 9 to 11 pistol shots in the chest.
+## HITS is how much of an enemy's hit lands on the player and TOUGH how many times its strength an enemy has,
+## both against Normal. Only troopers were measured: mechs, vehicles and the bosses take the same steps here.
 const DIFFICULTY: PackedStringArray = ["Easy", "Normal", "Hard", "Madness"]
-const HITS := [0.6, 1.0, 1.4, 2.0]
+const HITS := [0.7, 1.0, 1.35, 1.95]
+const TOUGH := [0.45, 1.0, 1.6, 2.4]
 const NORMAL := 1
 ## Every choice with what it starts as.
 const FIRST := {
@@ -30,6 +34,7 @@ const FIRST := {
 	"splashes": true, ## water answers whoever steps in and whatever is shot into it
 	"smooth": true, ## model shading worked out from the shapes, see ModelLibrary
 	"grounded": true, ## people and things take the room's light smoothly and have a soft shadow under them
+	"formed": true, ## a light of their own gives people and things their shape, see Stage.key_at
 	"impacts": true, ## hits show on bodies, bullet marks show indoors, what breaks falls to pieces
 	"round": true, ## pipes, columns and arches of the levels are lit as round, see Rounding
 	"soft_light": true, ## the light stored in the levels is read with a soft curve between its dots
@@ -49,7 +54,7 @@ const FIRST := {
 	"trample": true, ## a mech treads down people on foot, as in the original: see Player
 	"difficulty": NORMAL, ## which of DIFFICULTY
 }
-const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust", "glow", "haze", "sun_beams", "enlarged"] ## those on their own page of the menu
+const GRAPHICS: PackedStringArray = ["sharp", "aftermath", "splashes", "smooth", "grounded", "formed", "impacts", "round", "soft_light", "flash_shadows", "shafts", "dust", "glow", "haze", "sun_beams", "enlarged"] ## those on their own page of the menu
 const GAMEPLAY: PackedStringArray = ["difficulty", "hit_places", "blast_force", "tactics", "weapon_feel", "critical_hits", "trample"] ## and those on theirs
 const BUSES := {"sound": "Master", "effects": "Effects", "music": "Music"}
 ## What can be put on other keys, in the order the menu lists it.
@@ -68,6 +73,10 @@ static var _air: Environment
 ## How much of an enemy's hit lands on the player, by the difficulty chosen.
 static func hits() -> float:
 	return HITS[clampi(int(values.get("difficulty", NORMAL)), 0, HITS.size() - 1)]
+
+## How many times its strength an enemy of the player has, by the difficulty chosen.
+static func tough() -> float:
+	return TOUGH[clampi(int(values.get("difficulty", NORMAL)), 0, TOUGH.size() - 1)]
 
 ## Settings and progress from before the project was called ShogoKai.
 static func _bring_along() -> void:

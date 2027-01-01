@@ -130,6 +130,18 @@ func set_light(color: Color) -> void:
 		if is_instance_valid(thing):
 			thing.set_light(color)
 
+## The light that gives the body its shape, see Stage.key_at: the way towards
+## it in the scene, as long as the light is strong, and its colour. What is fixed
+## to the body has it too.
+func set_key(towards: Vector3, color: Color) -> void:
+	var strength := towards.length()
+	var way := towards / strength if strength > 0.001 else Vector3.UP
+	body.set_instance_shader_parameter("key", Vector4(way.x, way.y, way.z, strength))
+	body.set_instance_shader_parameter("key_tint", color)
+	for thing: Variant in _carried:
+		if is_instance_valid(thing):
+			thing.set_key(towards, color)
+
 func set_flash(amount: float) -> void:
 	body.set_instance_shader_parameter("flash", amount)
 

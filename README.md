@@ -149,8 +149,25 @@ from their shapes: the files shade about three in ten of them wrongly, a crate's
 as if they lay flat. "Light and shadow on characters" lays a soft shadow under people,
 things and pickups, which otherwise seem to float (under a sun only in the shade, where
 the sun casts none), reaching away from the lamps near them, and lets the light on
-somebody who walks change smoothly, not in the steps the level stores it in. "Hits and
-breakage" makes a body flash and keep a mark for a few seconds where a shot landed,
+somebody who walks change smoothly, not in the steps the level stores it in. "Models
+shaped by light" gives people, mechs, weapons and things a light of their own that
+shows their shape. The original shades every body alike, as if from above, in every
+level and whatever lamps stand near, and without the switch so does ShogoKai. With
+it the light stands where the lamps of the level near them are, the strong ones and
+those in sight first, and has their colour: a blue lamp counts as much as a white
+one and lights blue. Where there is none it comes from above and one side, and under
+a sun it is the sun. The side turned to it is about as bright as the original's
+shading leaves a body's brightest side; the far side keeps a part of the light of
+the place, a little less of it from below than from above, and is not as dark as in
+the original; what faces the eye is a touch brighter than what turns away, polished
+metal glints, and a thin bright edge parts a body from what lies behind it. The
+light of the place is held to the colour of the room as well. The original adds up
+the lamps in reach and does not mind walls, so that somebody in a room with red
+walls may be lit white; with the switch the light on a body, and on the weapon in
+the player's hand, keeps no more of each colour than the baked light on the floor
+there has, and somebody in a red room is lit red as the walls are. It counts from the next
+start of a level. "Hits and breakage" makes a body flash and keep a mark for a few
+seconds where a shot landed,
 blood on people and a scorched, briefly glowing spot on machines, with more sparks;
 leaves blood on the wall behind somebody who is shot; shows bullet marks in levels
 without a sun, where they could hardly be seen; and lets crates, glass and the like
@@ -251,8 +268,15 @@ hit. The original's own chances and amounts are not written down in its manual, 
 pull in twenty-five for the player and three in two hundred for an enemy are
 ShogoKai's numbers. "Difficulty" has the original's four steps, which its own menu
 texts name: Easy, Normal, Hard and Madness. What each did there is not written down
-anywhere, so here it decides one thing, how hard an enemy's hit lands on the player:
-six tenths of Normal on Easy, one and four tenths on Hard, twice on Madness. "Mechs
+anywhere, so it was measured by playing the original against the troopers of the train
+level. A bullet of theirs took about 15, 22, 30 and 43 from the player's health and
+armour, so an enemy's hit lands with seven tenths of Normal on Easy, a third more on
+Hard and nearly twice on Madness. A trooper fell to 2 pistol shots in the chest on
+Easy, 4 or 5 on Normal, 6 to 8 on Hard and 9 to 11 on Madness, so an enemy has 0.45
+of its strength on Easy, 1.6 times on Hard and 2.4 times on Madness: a hit of the
+player's or of anybody else's takes that much more or less from it, while what a
+script or a hazard does stays what the level says. Only troopers were measured;
+mechs, vehicles and the bosses take the same steps. "Mechs
 tread down infantry": a mech that walks into somebody on foot, who is a fifth its size,
 treads them down, as one of the original's own orders has it ("Stomp on that little
 maggot"); switched off, the mech climbs over them as over a stone and they live. Tanks
@@ -306,8 +330,8 @@ and they only drive the way they point. How fast a mech walks is a guess. As in 
 cyan mark shows who is talking: "!" over people, a bolt over mechs. Props without a model are hidden guns
 and explosives: they fire or go off when a level tells them to.
 
-Weapon positions, firing rates, ammunition limits, starting health and the
-trooper's strength follow measurements of the original. Muzzle flashes, shots in
+Weapon positions, firing rates, ammunition limits, starting health, the
+trooper's strength and what the difficulty does follow measurements of the original. Muzzle flashes, shots in
 flight, explosions, the colour a shot throws on the room and on the gun, and bullet
 holes were matched to films of the original; the table is `engine/game/looks.gd`. Damage figures, the
 strength of other enemies and how enemies behave are ShogoKai's own; the weapon

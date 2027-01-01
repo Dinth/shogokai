@@ -81,7 +81,7 @@ func _put(place: Transform3D) -> void:
 		if thing is Prop:
 			thing.ground()
 		if thing is Prop and _relight <= 0: # it takes the light of the floor it passes
-			thing.view.set_light(_stage.light_at(place.origin))
+			_stage.light_up(thing.view, place.origin)
 	if _relight <= 0:
 		_relight = 4
 

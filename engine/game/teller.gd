@@ -78,7 +78,7 @@ func _show(camera: CutCamera) -> void:
 		_figure.visible = camera != null
 		if camera:
 			_figure.play("ir1", true)
-			_figure.set_light(_stage.light_at(player.global_position))
+			_stage.light_up(_figure, player.global_position)
 
 # Words
 
